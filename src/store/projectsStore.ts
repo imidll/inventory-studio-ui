@@ -7,6 +7,7 @@ import {
   type Project,
   type UpdateProjectInput,
 } from '@/entities/project/types';
+import { sourceRepository } from '@/entities/source/repository';
 
 interface ProjectsState {
   projects: Project[];
@@ -14,6 +15,7 @@ interface ProjectsState {
   storageMessage: string | null;
   createProject: (input: CreateProjectInput) => Project;
   updateProject: (id: string, input: UpdateProjectInput) => void;
+  updateSourceMetrics: (id: string, sourcesCount: number, rowsCount: number) => void;
   toggleFavorite: (id: string) => void;
   toggleArchived: (id: string) => void;
   deleteProject: (id: string) => void;
@@ -81,6 +83,37 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     });
   },
 
+  updateSourceMetrics: (id, sourcesCount, rowsCount) => {
+    const current = get().projects.find((p) => p.id === id);
+    if (
+      !current ||
+      (current.metrics.sourcesCount === sourcesCount && current.metrics.rowsCount === rowsCount)
+    ) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextProjects = get().projects.map((project) =>
+      project.id === id
+        ? {
+            ...project,
+            updatedAt: now,
+            metrics: {
+              ...project.metrics,
+              sourcesCount,
+              rowsCount,
+            },
+          }
+        : project
+    );
+
+    const saveResult = projectRepository.save(nextProjects);
+    set({
+      projects: nextProjects,
+      storageMessage: saveResult.ok ? null : saveResult.errorMessage,
+    });
+  },
+
   toggleFavorite: (id) => {
     const nextProjects = get().projects.map((project) =>
       project.id === id
@@ -126,6 +159,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
       projects: nextProjects,
       storageMessage: saveResult.ok ? null : saveResult.errorMessage,
     });
+    void sourceRepository.deleteProjectData(id);
   },
 
   resetCorruptedStorage: () => {

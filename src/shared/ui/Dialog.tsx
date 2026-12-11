@@ -4,6 +4,14 @@ import { X } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { IconButton } from '@/shared/ui/IconButton';
 
+type DialogSize = 'md' | 'lg' | 'xl';
+
+const dialogSizeClasses: Record<DialogSize, string> = {
+  md: 'max-w-md',
+  lg: 'max-w-2xl',
+  xl: 'max-w-5xl',
+};
+
 interface DialogProps {
   trigger?: ReactElement;
   open?: boolean;
@@ -11,6 +19,9 @@ interface DialogProps {
   icon?: ReactNode;
   title: string;
   description?: string;
+  size?: DialogSize;
+  popupClassName?: string;
+  bodyClassName?: string;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -22,6 +33,9 @@ export function Dialog({
   icon,
   title,
   description,
+  size = 'md',
+  popupClassName,
+  bodyClassName,
   children,
   footer,
 }: DialogProps) {
@@ -40,14 +54,16 @@ export function Dialog({
         <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <BaseDialog.Popup
             className={cn(
-              'w-full max-w-md rounded-[var(--radius-lg)] border border-border-default bg-elevated shadow-[var(--shadow-md)] outline-none',
+              'flex w-full flex-col rounded-[var(--radius-lg)] border border-border-default bg-elevated shadow-[var(--shadow-md)] outline-none',
               'transition-[opacity,transform,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
               'data-[starting-style]:opacity-0 data-[starting-style]:scale-95',
               'data-[ending-style]:opacity-0 data-[ending-style]:scale-95',
-              'data-[ending-style]:duration-150 data-[ending-style]:ease-in-out'
+              'data-[ending-style]:duration-150 data-[ending-style]:ease-in-out',
+              dialogSizeClasses[size],
+              popupClassName
             )}
           >
-            <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {icon && (
@@ -76,10 +92,10 @@ export function Dialog({
               />
             </div>
 
-            <div className="px-5 py-4">{children}</div>
+            <div className={cn('min-h-0 px-5 py-4', bodyClassName)}>{children}</div>
 
             {footer && (
-              <div className="flex items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
+              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
                 {footer}
               </div>
             )}

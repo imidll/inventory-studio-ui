@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { IconButton } from '@/shared/ui/IconButton';
 
@@ -5,9 +6,10 @@ interface InspectorPanelProps {
   visible: boolean;
   width: number;
   onClose: () => void;
+  children?: ReactNode;
 }
 
-export function InspectorPanel({ visible, width, onClose }: InspectorPanelProps) {
+export function InspectorPanel({ visible, width, onClose, children }: InspectorPanelProps) {
   if (!visible) {
     return null;
   }
@@ -31,16 +33,18 @@ export function InspectorPanel({ visible, width, onClose }: InspectorPanelProps)
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-5 text-center">
-        <div className="m-auto flex flex-col items-center">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
-            <SlidersHorizontal className="h-[18px] w-[18px]" />
+      {children ?? (
+        <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-5 text-center">
+          <div className="m-auto flex flex-col items-center">
+            <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
+              <SlidersHorizontal className="h-[18px] w-[18px]" />
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-text-secondary">
+              Здесь позднее появятся свойства выбранного источника, правила, записи или документа.
+            </p>
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-text-secondary">
-            Здесь позднее появятся свойства выбранного источника, правила, записи или документа.
-          </p>
         </div>
-      </div>
+      )}
     </aside>
   );
 }

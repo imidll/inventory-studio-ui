@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -23,6 +24,7 @@ interface AppTopBarProps {
   explorerVisible: boolean;
   inspectorVisible: boolean;
   bottomPanelVisible: boolean;
+  globalSearchSlot?: ReactNode;
   onGoHome: () => void;
   onEditProject: () => void;
   onToggleFavorite: () => void;
@@ -38,6 +40,7 @@ export function AppTopBar({
   explorerVisible,
   inspectorVisible,
   bottomPanelVisible,
+  globalSearchSlot,
   onGoHome,
   onEditProject,
   onToggleFavorite,
@@ -49,7 +52,7 @@ export function AppTopBar({
 }: AppTopBarProps) {
   return (
     <header className="flex h-12 w-full shrink-0 items-center justify-between gap-4 border-b border-border-subtle bg-chrome pr-3 select-none">
-      <div className="flex h-full min-w-0 items-center gap-2">
+      <div className="flex h-full min-w-0 flex-1 items-center gap-2">
         <BrandHeaderLink onGoHome={onGoHome} />
 
         <Divider orientation="vertical" className="mx-0.5" />
@@ -60,7 +63,7 @@ export function AppTopBar({
             <button
               type="button"
               aria-label={`Меню проекта «${project.name}»`}
-              className="focus-ring inline-flex h-8 max-w-[280px] cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 text-[13px] font-medium text-text-primary transition-colors hover:bg-surface/60 hover:text-text-bright"
+              className="focus-ring inline-flex h-8 max-w-[260px] shrink-0 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 text-[13px] font-medium text-text-primary transition-colors hover:bg-surface/60 hover:text-text-bright"
             >
               {project.isFavorite && (
                 <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[var(--status-warning-dot)]" />
@@ -120,6 +123,13 @@ export function AppTopBar({
             Удалить проект
           </MenuItem>
         </Menu>
+
+        {globalSearchSlot && (
+          <>
+            <Divider orientation="vertical" className="mx-0.5" />
+            {globalSearchSlot}
+          </>
+        )}
       </div>
 
       <div className="flex items-center gap-1 shrink-0">

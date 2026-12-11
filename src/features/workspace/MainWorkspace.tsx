@@ -51,25 +51,26 @@ export function MainWorkspace({
       aria-label={meta.title}
       className="flex min-h-0 min-w-[320px] flex-1 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]"
     >
-      <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-3.5" />
-
       {workspaceSlot ?? (
-        <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <div className="m-auto w-full max-w-md text-center">
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-secondary">
-              <Icon className="h-[18px] w-[18px]" />
-            </div>
+        <>
+          <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-3.5" />
+          <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div className="m-auto w-full max-w-md text-center">
+              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-secondary">
+                <Icon className="h-[18px] w-[18px]" />
+              </div>
 
-            <div className="mt-3 space-y-1">
-              <h1 className="text-sm font-semibold text-text-bright">{meta.title}</h1>
-              <p className="text-xs leading-relaxed text-text-secondary">{meta.purpose}</p>
-            </div>
+              <div className="mt-3 space-y-1">
+                <h1 className="text-sm font-semibold text-text-bright">{meta.title}</h1>
+                <p className="text-xs leading-relaxed text-text-secondary">{meta.purpose}</p>
+              </div>
 
-            <div className="mt-3 border-t border-border-subtle pt-2.5 text-[11px] leading-relaxed text-text-muted">
-              {meta.nextStep}
+              <div className="mt-3 border-t border-border-subtle pt-2.5 text-[11px] leading-relaxed text-text-muted">
+                {meta.nextStep}
+              </div>
             </div>
           </div>
-        </div>
+        </>
       )}
     </main>
   );

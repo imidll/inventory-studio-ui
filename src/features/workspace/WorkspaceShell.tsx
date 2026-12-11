@@ -114,14 +114,14 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
         onToggleBottomPanel={toggleBottomPanel}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-x-auto overflow-y-hidden bg-app">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-app">
         <ActivityBar
           activeSection={activeSection}
           explorerVisible={explorerVisible}
           onSelectSection={selectActivitySection}
         />
 
-        <div ref={workspaceAreaRef} className="flex min-h-0 flex-1 p-2">
+        <div ref={workspaceAreaRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden p-2">
           {explorerVisible && (
             <>
               <ExplorerPanel activeSection={activeSection} width={explorerWidth} />

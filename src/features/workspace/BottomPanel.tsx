@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Terminal, X } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { IconButton } from '@/shared/ui/IconButton';
@@ -8,6 +9,7 @@ interface BottomPanelProps {
   height: number;
   onToggleMaximize: () => void;
   onClose: () => void;
+  children?: ReactNode;
 }
 
 export function BottomPanel({
@@ -16,6 +18,7 @@ export function BottomPanel({
   height,
   onToggleMaximize,
   onClose,
+  children,
 }: BottomPanelProps) {
   if (!visible) {
     return null;
@@ -64,12 +67,14 @@ export function BottomPanel({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-3 text-center">
-        <div className="m-auto flex items-center justify-center gap-2.5 text-xs text-text-secondary">
-          <Terminal className="h-4 w-4 shrink-0 text-text-muted" />
-          <span>Здесь появятся результаты операций, замечания и системные сообщения.</span>
+      {children ?? (
+        <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-3 text-center">
+          <div className="m-auto flex items-center justify-center gap-2.5 text-xs text-text-secondary">
+            <Terminal className="h-4 w-4 shrink-0 text-text-muted" />
+            <span>Здесь появятся результаты операций, замечания и системные сообщения.</span>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }
