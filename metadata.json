@@ -1,0 +1,5 @@
+{
+  "name": "Inventory Studio UI",
+  "description": "Operations workspace for tracking SKUs, stock levels, warehouse locations, and inventory movements.",
+  "requestFramePermissions": []
+}
