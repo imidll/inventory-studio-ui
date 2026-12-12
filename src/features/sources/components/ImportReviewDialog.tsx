@@ -5,25 +5,21 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CopyCheck,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
-  FolderOpen,
-  GripVertical,
   KeyRound,
   Plus,
-  RotateCcw,
-  SkipForward,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
-  buildFolderPathLabels,
   formatBytes,
   formatSourceCellDisplay,
-  type SourceFolder,
 } from '@/entities/source/types';
 import {
+  analyzeKeyColumnIssues,
   getReviewSheetStatus,
   parseLocalFileToReviewDraft,
   prepareBatchImportPayload,
@@ -33,43 +29,25 @@ import {
   type ReviewFileDraft,
   type ReviewSheetItem,
 } from '@/features/sources/lib/importService';
-import {
-  areStructuresSimilar,
-  getStructureSignature,
-  isLikelySummaryRow,
-  isRowCompletelyEmpty,
-} from '@/features/sources/lib/sheetAnalyzer';
+import type { SuspiciousRowInfo } from '@/features/sources/lib/sheetAnalyzer';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/Button';
+import {
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ControlledContextMenu,
+} from '@/shared/ui/ContextMenu';
 import { Dialog } from '@/shared/ui/Dialog';
 import { IconButton } from '@/shared/ui/IconButton';
-import { Select, type SelectOption } from '@/shared/ui/Select';
 import { useSourcesStore } from '@/store/sourcesStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 interface ImportReviewDialogProps {
   projectId: string;
-  folders: SourceFolder[];
 }
 
-const PREVIEW_ROW_LIMIT = 40;
-const ROOT_FOLDER_VALUE = '__root__';
-const INHERIT_FOLDER_VALUE = '__inherit__';
-
-function buildFolderOptions(folders: SourceFolder[]): SelectOption[] {
-  const folderOptions: SelectOption[] = folders.map((folder) => {
-    const chain = buildFolderPathLabels(folder.id, folders).slice(1);
-    return {
-      value: folder.id,
-      label: chain.join(' / '),
-    };
-  });
-  folderOptions.sort((a, b) => a.label.localeCompare(b.label, 'ru'));
-
-  return [
-    { value: ROOT_FOLDER_VALUE, label: 'Корень проекта' },
-    ...folderOptions,
-  ];
-}
+const PREVIEW_ROW_LIMIT = 200;
 
 function getPluralSheets(count: number): string {
   const mod10 = count % 10;
@@ -79,31 +57,82 @@ function getPluralSheets(count: number): string {
   return `${count} листов`;
 }
 
-interface ImportReviewSessionProps {
-  projectId: string;
-  folders: SourceFolder[];
-  initialFolderId: string | null;
-  initialPendingFiles: File[];
+function getSuspiciousLabel(reason: SuspiciousRowInfo['reason']): string {
+  switch (reason) {
+    case 'summary':
+      return 'Похоже на итоговую строку';
+    case 'repeated-header':
+      return 'Похоже на повторный заголовок';
+    case 'divider':
+      return 'Строка-разделитель';
+  }
 }
 
-export function ImportReviewDialog({ projectId, folders }: ImportReviewDialogProps) {
+function toSpreadsheetColumnCode(index: number): string {
+  let n = index;
+  let label = '';
+  while (n >= 0) {
+    label = String.fromCharCode((n % 26) + 65) + label;
+    n = Math.floor(n / 26) - 1;
+  }
+  return label;
+}
+
+export function ImportReviewDialog({ projectId }: ImportReviewDialogProps) {
   const importDialog = useSourcesStore((state) => state.importDialog);
-  if (!importDialog.open) return null;
+  const registerNativeFilePicker = useSourcesStore((state) => state.registerNativeFilePicker);
+  const openImportDialog = useSourcesStore((state) => state.openImportDialog);
+
+  const globalPickerRef = useRef<HTMLInputElement>(null);
+  const pendingTargetFolderRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    registerNativeFilePicker((targetFolderId) => {
+      pendingTargetFolderRef.current = targetFolderId;
+      globalPickerRef.current?.click();
+    });
+    return () => {
+      registerNativeFilePicker(null);
+    };
+  }, [registerNativeFilePicker]);
 
   return (
-    <ImportReviewSession
-      projectId={projectId}
-      folders={folders}
-      initialFolderId={importDialog.targetFolderId ?? null}
-      initialPendingFiles={importDialog.pendingFiles}
-    />
+    <>
+      <input
+        ref={globalPickerRef}
+        type="file"
+        multiple
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={(event) => {
+          const picked = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          if (picked.length > 0) {
+            openImportDialog(pendingTargetFolderRef.current, picked);
+          }
+        }}
+      />
+
+      {importDialog.open && (
+        <ImportReviewSession
+          projectId={projectId}
+          sessionFolderId={importDialog.targetFolderId ?? null}
+          initialPendingFiles={importDialog.pendingFiles}
+        />
+      )}
+    </>
   );
+}
+
+interface ImportReviewSessionProps {
+  projectId: string;
+  sessionFolderId: string | null;
+  initialPendingFiles: File[];
 }
 
 function ImportReviewSession({
   projectId,
-  folders,
-  initialFolderId,
+  sessionFolderId,
   initialPendingFiles,
 }: ImportReviewSessionProps) {
   const closeImportDialog = useSourcesStore((state) => state.closeImportDialog);
@@ -112,10 +141,9 @@ function ImportReviewSession({
   const commitImportedBatch = useSourcesStore((state) => state.commitImportedBatch);
   const pushFeedback = useSourcesStore((state) => state.pushFeedback);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const sessionAddFileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [sessionFolderId, setSessionFolderId] = useState<string | null>(() => initialFolderId);
   const [fileDrafts, setFileDrafts] = useState<ReviewFileDraft[]>([]);
   const [expandedFileIds, setExpandedFileIds] = useState<Record<string, boolean>>({});
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
@@ -125,39 +153,47 @@ function ImportReviewSession({
   const [commitResult, setCommitResult] = useState<BatchCommitResult | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [isDragOverWindow, setIsDragOverWindow] = useState(false);
-  const [draggingHeaderMarker, setDraggingHeaderMarker] = useState(false);
-  const [confirmSimilarOpen, setConfirmSimilarOpen] = useState(false);
-
   const [selectedErrorFileId, setSelectedErrorFileId] = useState<string | null>(null);
 
-  const folderOptions = useMemo(() => buildFolderOptions(folders), [folders]);
+  const [rowMenuOpen, setRowMenuOpen] = useState(false);
+  const [contextRowIndex, setContextRowIndex] = useState<number | null>(null);
+  const contextRowIndexRef = useRef<number | null>(null);
 
   const applyParsedDrafts = (parsedDrafts: ReviewFileDraft[]) => {
     if (parsedDrafts.length === 0) return;
 
-    const attentionExpanded: Record<string, boolean> = {};
+    const firstDraft = parsedDrafts[0] ?? null;
+    const initialExpanded: Record<string, boolean> = firstDraft ? { [firstDraft.id]: true } : {};
+
+    let firstDraftAttentionSheetId: string | null = null;
+    let firstDraftSheetId: string | null = null;
+    if (firstDraft) {
+      firstDraftSheetId = firstDraft.sheets[0]?.id ?? null;
+      for (const sheet of firstDraft.sheets) {
+        const st = getReviewSheetStatus(sheet);
+        if (st === 'needs-review' || st === 'error') {
+          firstDraftAttentionSheetId = sheet.id;
+          break;
+        }
+      }
+    }
+
     let attentionSheetId: string | null = null;
     let firstErrorFileId: string | null = null;
     let firstReadySheetId: string | null = null;
-    let firstFallbackFileId: string | null = null;
     let firstFallbackSheetId: string | null = null;
 
     for (const draft of parsedDrafts) {
-      if (!firstFallbackFileId) {
-        firstFallbackFileId = draft.id;
+      if (!firstFallbackSheetId) {
         firstFallbackSheetId = draft.sheets[0]?.id ?? null;
       }
-      if (draft.status === 'error') {
-        attentionExpanded[draft.id] = true;
-        if (!firstErrorFileId) firstErrorFileId = draft.id;
+      if (draft.status === 'error' && !firstErrorFileId) {
+        firstErrorFileId = draft.id;
       }
       for (const sheet of draft.sheets) {
         const st = getReviewSheetStatus(sheet);
-        if (st === 'needs-review' || st === 'error') {
-          attentionExpanded[draft.id] = true;
-          if (!attentionSheetId) {
-            attentionSheetId = sheet.id;
-          }
+        if ((st === 'needs-review' || st === 'error') && !attentionSheetId) {
+          attentionSheetId = sheet.id;
         }
         if (!firstReadySheetId && st === 'ready') {
           firstReadySheetId = sheet.id;
@@ -165,18 +201,17 @@ function ImportReviewSession({
       }
     }
 
-    if (Object.keys(attentionExpanded).length === 0 && firstFallbackFileId) {
-      attentionExpanded[firstFallbackFileId] = true;
-    }
-
     const candidateActiveId =
-      attentionSheetId ?? firstReadySheetId ?? firstFallbackSheetId ?? null;
+      firstDraftAttentionSheetId ??
+      firstDraftSheetId ??
+      attentionSheetId ??
+      firstReadySheetId ??
+      firstFallbackSheetId ??
+      null;
 
     setFileDrafts((prev) => [...prev, ...parsedDrafts]);
     setExpandedFileIds((prevExp) =>
-      Object.keys(prevExp).length > 0
-        ? { ...prevExp, ...attentionExpanded }
-        : attentionExpanded
+      Object.keys(prevExp).length > 0 ? prevExp : initialExpanded
     );
     setActiveSheetId((prevActive) => prevActive ?? candidateActiveId);
     if (!candidateActiveId && firstErrorFileId) {
@@ -222,7 +257,7 @@ function ImportReviewSession({
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
     };
-    // Run once per session mount to parse initial files dropped onto Explorer
+    // Run once per session mount to parse initial files
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -273,32 +308,62 @@ function ImportReviewSession({
       needsReview,
       skipped,
       error,
+      excludedFromImport: needsReview + error + skipped,
     };
   }, [fileDrafts, allSheets]);
 
-  const similarTargets = useMemo(() => {
-    if (!activeSheet || activeSheet.errorMessage) return [];
-    const activeSig = getStructureSignature(activeSheet.columns, activeSheet.headerRowIndex);
-    const targets: Array<{ fileName: string; sheet: ReviewSheetItem }> = [];
+  const activeKeyIssues = useMemo(
+    () => (activeSheet ? analyzeKeyColumnIssues(activeSheet) : { emptyCount: 0, duplicateCount: 0 }),
+    [activeSheet]
+  );
 
-    for (const file of fileDrafts) {
-      for (const sheet of file.sheets) {
-        if (sheet.id === activeSheet.id || sheet.errorMessage || sheet.skipped) continue;
-        const candidateSig = getStructureSignature(sheet.columns, sheet.headerRowIndex);
-        if (areStructuresSimilar(activeSig, candidateSig)) {
-          targets.push({ fileName: file.displayName, sheet });
-        }
+  const activeKeyColumnLabel = useMemo(() => {
+    if (!activeSheet?.keyColumnId) return null;
+    return activeSheet.columns.find((c) => c.id === activeSheet.keyColumnId)?.label ?? null;
+  }, [activeSheet]);
+
+  const headerNormalizationWarning = useMemo(() => {
+    if (!activeSheet || activeSheet.headerRowIndex === null) return null;
+    let emptyCount = 0;
+    let duplicateCount = 0;
+    const seen = new Set<string>();
+    for (const col of activeSheet.columns) {
+      if (!col.originalHeader) {
+        emptyCount += 1;
+      } else {
+        const key = col.originalHeader.toLowerCase();
+        if (seen.has(key)) duplicateCount += 1;
+        else seen.add(key);
       }
     }
+    if (emptyCount === 0 && duplicateCount === 0) return null;
+    const parts: string[] = [];
+    if (emptyCount > 0) parts.push(`пустых заголовков: ${emptyCount}`);
+    if (duplicateCount > 0) parts.push(`повторов: ${duplicateCount}`);
+    return `Заголовки нормализованы (${parts.join(', ')})`;
+  }, [activeSheet]);
 
-    return targets;
-  }, [activeSheet, fileDrafts]);
+  const suspiciousMap = useMemo(() => {
+    const map = new Map<number, SuspiciousRowInfo>();
+    if (!activeSheet) return map;
+    for (const item of activeSheet.suspiciousRows) {
+      map.set(item.rowIndex, item);
+    }
+    return map;
+  }, [activeSheet]);
+
+  const unexcludedSuspiciousIndices = useMemo(() => {
+    if (!activeSheet) return [];
+    const excludedSet = new Set(activeSheet.excludedRowIndices);
+    return activeSheet.suspiciousRows
+      .map((s) => s.rowIndex)
+      .filter((idx) => !excludedSet.has(idx));
+  }, [activeSheet]);
 
   const mutateSheet = (
     sheetId: string,
     updater: (sheet: ReviewSheetItem) => ReviewSheetItem
   ) => {
-    setConfirmSimilarOpen(false);
     setFileDrafts((prev) =>
       prev.map((file) => ({
         ...file,
@@ -307,40 +372,7 @@ function ImportReviewSession({
     );
   };
 
-  const handleApplySimilarSettings = () => {
-    if (!activeSheet) return;
-    const targetIdSet = new Set(similarTargets.map((item) => item.sheet.id));
-    if (targetIdSet.size === 0) {
-      setConfirmSimilarOpen(false);
-      return;
-    }
-
-    const activeKeyIndex = activeSheet.columns.find((c) => c.id === activeSheet.keyColumnId)?.index;
-
-    setFileDrafts((prev) =>
-      prev.map((file) => ({
-        ...file,
-        sheets: file.sheets.map((sheet) => {
-          if (!targetIdSet.has(sheet.id)) return sheet;
-          const updated = updateSheetHeaderRow(sheet, activeSheet.headerRowIndex);
-          const mappedKey =
-            activeKeyIndex !== undefined
-              ? updated.columns.find((c) => c.index === activeKeyIndex)?.id ?? null
-              : null;
-          return {
-            ...updated,
-            keyColumnId: mappedKey,
-            confirmedByUser: true,
-          };
-        }),
-      }))
-    );
-
-    setConfirmSimilarOpen(false);
-  };
-
   const handleRemoveFile = (fileId: string) => {
-    setConfirmSimilarOpen(false);
     setFileDrafts((prev) => {
       const remaining = prev.filter((f) => f.id !== fileId);
       if (activeSheet?.fileDraftId === fileId) {
@@ -354,8 +386,19 @@ function ImportReviewSession({
     });
   };
 
+  const handleExcludeSuspiciousRows = () => {
+    if (!activeSheet || unexcludedSuspiciousIndices.length === 0) return;
+    mutateSheet(activeSheet.id, (curr) => ({
+      ...curr,
+      excludedRowIndices: Array.from(
+        new Set([...curr.excludedRowIndices, ...unexcludedSuspiciousIndices])
+      ),
+      confirmedByUser: true,
+    }));
+  };
+
   const handleStartImport = async () => {
-    if (counts.ready === 0 || counts.needsReview > 0 || isImporting) return;
+    if (counts.ready === 0 || isImporting) return;
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -441,7 +484,104 @@ function ImportReviewSession({
     [activeSheet]
   );
 
-  const canImport = !isImporting && !isParsingFiles && counts.ready > 0 && counts.needsReview === 0;
+  const activeImportedCounts = useMemo(() => {
+    if (!activeSheet) return { rows: 0, columns: 0 };
+    const excludedColSet = new Set(activeSheet.excludedColumnIds);
+    const columns = activeSheet.columns.filter((col) => !excludedColSet.has(col.id)).length;
+    const startRow = activeSheet.headerRowIndex === null ? 0 : activeSheet.headerRowIndex + 1;
+    let rows = 0;
+    for (let r = startRow; r < activeSheet.rawRows.length; r += 1) {
+      if (!activeExcludedSet.has(r)) {
+        rows += 1;
+      }
+    }
+    return { rows, columns };
+  }, [activeSheet, activeExcludedSet]);
+
+  const activeSheetColumns = activeSheet?.columns;
+  const activeSheetRawRows = activeSheet?.rawRows;
+
+  const uiScale = useWorkspaceStore((state) => state.uiScale);
+
+  const previewColumnWidths = useMemo(() => {
+    const widths: Record<string, number> = {};
+    if (!activeSheetColumns || !activeSheetRawRows) return widths;
+    const sampleRows = activeSheetRawRows.slice(0, 80);
+    for (const col of activeSheetColumns) {
+      let maxLen = Math.max(4, toSpreadsheetColumnCode(col.index).length + 4);
+      for (const row of sampleRows) {
+        const formatted = formatSourceCellDisplay(row[col.index] ?? null, col.detectedType);
+        if (formatted.length > maxLen) {
+          maxLen = formatted.length;
+        }
+      }
+      widths[col.id] = Math.min(184, Math.max(108, Math.ceil(maxLen * 7.2) + 22));
+    }
+    return widths;
+  }, [activeSheetColumns, activeSheetRawRows]);
+
+  const scaledIndexColWidth = Math.round(44 * uiScale);
+  const previewTableWidth = useMemo(() => {
+    if (!activeSheetColumns) return scaledIndexColWidth;
+    return (
+      scaledIndexColWidth +
+      activeSheetColumns.reduce(
+        (sum, col) => sum + Math.round((previewColumnWidths[col.id] ?? 120) * uiScale),
+        0
+      )
+    );
+  }, [activeSheetColumns, previewColumnWidths, scaledIndexColWidth, uiScale]);
+
+  const canImport = !isImporting && !isParsingFiles && counts.ready > 0;
+
+  const renderRowContextMenu = () => {
+    if (!activeSheet || contextRowIndex === null) return null;
+    const isHeaderRow = activeSheet.headerRowIndex === contextRowIndex;
+    const isBeforeHeader =
+      activeSheet.headerRowIndex !== null && contextRowIndex < activeSheet.headerRowIndex;
+    const isExcluded = !isHeaderRow && !isBeforeHeader && activeExcludedSet.has(contextRowIndex);
+
+    return (
+      <>
+        <ContextMenuLabel>Строка {contextRowIndex + 1}</ContextMenuLabel>
+        {!isHeaderRow && !isBeforeHeader && (
+          <ContextMenuItem
+            icon={<EyeOff />}
+            onClick={() =>
+              mutateSheet(activeSheet.id, (curr) => {
+                const nextSet = new Set(curr.excludedRowIndices);
+                if (nextSet.has(contextRowIndex)) nextSet.delete(contextRowIndex);
+                else nextSet.add(contextRowIndex);
+                return {
+                  ...curr,
+                  excludedRowIndices: Array.from(nextSet),
+                  confirmedByUser: true,
+                };
+              })
+            }
+          >
+            {isExcluded ? 'Вернуть строку в импорт' : 'Исключить строку из импорта'}
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem
+          icon={<Check />}
+          onClick={() =>
+            mutateSheet(activeSheet.id, (curr) => updateSheetHeaderRow(curr, contextRowIndex))
+          }
+        >
+          Назначить строкой заголовков
+        </ContextMenuItem>
+        {unexcludedSuspiciousIndices.length > 0 && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem icon={<EyeOff />} onClick={handleExcludeSuspiciousRows}>
+              Исключить подозрительные ({unexcludedSuspiciousIndices.length})
+            </ContextMenuItem>
+          </>
+        )}
+      </>
+    );
+  };
 
   return (
     <Dialog
@@ -456,16 +596,17 @@ function ImportReviewSession({
       }}
       size="xl"
       icon={<Upload />}
-      title="Импорт источников — Import Review"
-      description="Добавьте таблицы (.xlsx, .xls, .csv), проверьте только требующие внимания листы и подтвердите загрузку."
-      popupClassName="h-[min(86vh,720px)] max-w-[1040px]"
+      title="Импорт источников"
+      description="Проверьте структуру листов, задайте ключевые столбцы и исключите лишние строки перед добавлением в проект."
+      popupClassName="max-w-[51.25rem] max-h-[85vh]"
       bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      footerClassName="px-4 py-2.5"
       footer={
-        <div className="flex w-full items-center justify-between gap-4 min-w-0">
+        <div className="flex w-full items-center justify-between gap-3 min-w-0">
           <div className="min-w-0 flex-1">
             {isImporting && progress ? (
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="h-1.5 w-36 shrink-0 overflow-hidden rounded-full bg-surface">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-surface">
                   <div
                     className="h-full bg-accent transition-[width] duration-150"
                     style={{
@@ -482,35 +623,21 @@ function ImportReviewSession({
                 </span>
               </div>
             ) : commitResult ? (
-              <div className="truncate text-xs text-text-primary tabular-nums">
-                Сохранено файлов: <span className="font-semibold">{commitResult.savedFileCount}</span>
-                {' · '}листов: <span className="font-semibold">{commitResult.savedSheetCount}</span>
+              <div className="truncate text-xs text-text-secondary tabular-nums">
+                Сохранено файлов: <span className="text-text-primary">{commitResult.savedFileCount}</span>
+                {' · '}листов: <span className="text-text-primary">{commitResult.savedSheetCount}</span>
                 {' · '}строк:{' '}
-                <span className="font-semibold">
+                <span className="text-text-primary">
                   {commitResult.savedRowCount.toLocaleString('ru-RU')}
                 </span>
-                {commitResult.skippedSheetCount > 0 &&
-                  ` · пропущено: ${commitResult.skippedSheetCount}`}
-                {commitResult.errorCount > 0 && ` · ошибок: ${commitResult.errorCount}`}
               </div>
             ) : commitError ? (
               <div className="truncate text-xs text-[var(--status-danger-text)]">{commitError}</div>
             ) : (
               <div className="flex items-center gap-2 truncate text-xs text-text-secondary tabular-nums">
-                <span>В импорт: {getPluralSheets(counts.ready)}</span>
-                {counts.skipped > 0 && (
-                  <>
-                    <span className="text-text-muted">·</span>
-                    <span>Пропущено: {counts.skipped}</span>
-                  </>
-                )}
-                {counts.needsReview > 0 && (
-                  <>
-                    <span className="text-text-muted">·</span>
-                    <span className="text-[var(--status-warning-text)]">
-                      Требует проверки: {counts.needsReview}
-                    </span>
-                  </>
+                <span>К импорту: {getPluralSheets(counts.ready)}</span>
+                {counts.excludedFromImport > 0 && (
+                  <span className="text-text-muted">· скрыто: {counts.excludedFromImport}</span>
                 )}
               </div>
             )}
@@ -518,32 +645,25 @@ function ImportReviewSession({
 
           <div className="flex shrink-0 items-center gap-2">
             {isImporting ? (
-              <Button
-                variant="danger"
-                onClick={() => abortControllerRef.current?.abort()}
-              >
-                Отменить импорт
+              <Button size="sm" variant="danger" onClick={() => abortControllerRef.current?.abort()}>
+                Прервать
               </Button>
             ) : commitResult ? (
-              <Button variant="primary" onClick={closeImportDialog}>
+              <Button size="sm" variant="primary" onClick={closeImportDialog}>
                 Готово
               </Button>
             ) : (
               <>
-                <Button variant="ghost" onClick={closeImportDialog}>
+                <Button size="sm" variant="ghost" onClick={closeImportDialog}>
                   Отмена
                 </Button>
                 <Button
+                  size="sm"
                   variant="primary"
                   disabled={!canImport}
-                  title={
-                    counts.needsReview > 0
-                      ? 'Сначала проверьте или пропустите листы со статусом «Требует проверки»'
-                      : undefined
-                  }
                   onClick={() => void handleStartImport()}
                 >
-                  Импортировать {getPluralSheets(counts.ready)}
+                  Импортировать ({counts.ready})
                 </Button>
               </>
             )}
@@ -561,14 +681,14 @@ function ImportReviewSession({
           if (!isImporting) setIsDragOverWindow(true);
         }}
         onDragLeave={(event) => {
-          if (event.currentTarget === event.target) {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             setIsDragOverWindow(false);
           }
         }}
         onDrop={handleWindowDrop}
       >
         <input
-          ref={fileInputRef}
+          ref={sessionAddFileInputRef}
           type="file"
           multiple
           accept=".xlsx,.xls,.csv"
@@ -582,699 +702,601 @@ function ImportReviewSession({
           }}
         />
 
-        {/* Top session strip */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-panel-subtle px-4">
-          <div className="flex min-w-0 items-center gap-2.5 text-xs text-text-secondary tabular-nums">
-            <span className="truncate font-medium text-text-primary">
-              Файлов: {counts.files} · Листов: {counts.sheets}
-            </span>
-            {isParsingFiles && (
-              <span className="text-[11px] text-accent">Разбор файлов…</span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-text-muted whitespace-nowrap">Папка назначения:</span>
-              <div className="w-48">
-                <Select
-                  ariaLabel="Папка назначения для сессии импорта"
-                  disabled={isImporting}
-                  value={sessionFolderId ?? ROOT_FOLDER_VALUE}
-                  onValueChange={(next) => {
-                    setSessionFolderId(next === ROOT_FOLDER_VALUE ? null : next);
-                  }}
-                  options={folderOptions}
-                  className="h-7 text-xs"
-                />
-              </div>
-            </div>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isImporting}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Добавить файлы</span>
-            </Button>
-          </div>
-        </div>
-
         {/* Main body */}
-        {fileDrafts.length === 0 ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-            <div className="flex w-full max-w-md flex-col items-center rounded-[var(--radius-lg)] border border-dashed border-border-strong bg-panel px-6 py-8 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-surface text-text-secondary">
-                <Upload className="h-5 w-5" />
-              </div>
-              <h3 className="mt-3 text-sm font-semibold text-text-bright">
-                Выберите файлы или перетащите их сюда
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-text-secondary">
-                Поддерживаются книги Excel (.xlsx, .xls) и таблицы .csv. За один раз можно
-                добавить сразу несколько файлов.
-              </p>
-              <Button
-                variant="primary"
-                size="md"
-                className="mt-4"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Выбрать файлы
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Compact left navigation: File -> Sheets */}
-            <aside
-              aria-label="Файлы и листы сессии импорта"
-              className="flex w-[276px] shrink-0 flex-col border-r border-border-subtle bg-panel-subtle"
-            >
-              <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1">
-                {fileDrafts.map((file) => {
-                  const isExpanded = Boolean(expandedFileIds[file.id]);
-                  const hasAttention =
-                    file.status === 'error' ||
-                    file.sheets.some((s) => {
-                      const st = getReviewSheetStatus(s);
-                      return st === 'needs-review' || st === 'error';
-                    });
+        <div className="flex min-h-[18.125rem] flex-1 overflow-hidden">
+          {/* Compact left navigation: File -> Sheets */}
+          <aside
+            aria-label="Файлы и листы сессии импорта"
+            className="relative w-[14rem] shrink-0 border-r border-border-subtle bg-panel-subtle"
+          >
+            <div className="absolute inset-0 flex flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5 space-y-0.5">
+              {fileDrafts.map((file) => {
+                const isExpanded = Boolean(expandedFileIds[file.id]);
+                const hasAttention =
+                  file.status === 'error' ||
+                  file.sheets.some((s) => {
+                    const st = getReviewSheetStatus(s);
+                    return st === 'needs-review' || st === 'error';
+                  });
 
-                  return (
-                    <div key={file.id} className="space-y-0.5">
-                      <div className="group flex h-8 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 hover:bg-surface/70">
-                        <button
-                          type="button"
-                          aria-expanded={isExpanded}
-                          aria-label={`${isExpanded ? 'Свернуть' : 'Раскрыть'} файл ${file.displayName}`}
-                          onClick={() =>
-                            setExpandedFileIds((prev) => ({
-                              ...prev,
-                              [file.id]: !prev[file.id],
-                            }))
-                          }
-                          className="focus-ring flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-text-muted hover:text-text-primary"
-                        >
-                          {file.sheets.length > 0 ? (
-                            isExpanded ? (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            )
+                return (
+                  <div key={file.id} className="space-y-0.5">
+                    <div className="group flex h-7 items-center gap-1 rounded-[var(--radius-sm)] pl-1 pr-1 hover:bg-surface/70">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Свернуть' : 'Раскрыть'} файл ${file.displayName}`}
+                        onClick={() =>
+                          setExpandedFileIds((prev) => ({
+                            ...prev,
+                            [file.id]: !prev[file.id],
+                          }))
+                        }
+                        className="focus-ring flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-text-muted hover:text-text-primary"
+                      >
+                        {file.sheets.length > 0 ? (
+                          isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5" />
                           ) : (
-                            <AlertCircle className="h-3.5 w-3.5 text-[var(--status-danger-text)]" />
-                          )}
-                        </button>
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )
+                        ) : (
+                          <AlertCircle className="h-3.5 w-3.5 text-[var(--status-danger-text)]" />
+                        )}
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (file.status === 'error' && file.sheets.length === 0) {
-                              setActiveSheetId(null);
-                              setSelectedErrorFileId(file.id);
-                              return;
-                            }
-                            setSelectedErrorFileId(null);
-                            setExpandedFileIds((prev) => ({ ...prev, [file.id]: true }));
-                            if (file.sheets[0]) {
+                      <button
+                        type="button"
+                        aria-expanded={file.sheets.length > 0 ? isExpanded : undefined}
+                        onClick={() => {
+                          if (file.status === 'error' && file.sheets.length === 0) {
+                            setActiveSheetId(null);
+                            setSelectedErrorFileId(file.id);
+                            return;
+                          }
+                          setSelectedErrorFileId(null);
+                          const willExpand = !expandedFileIds[file.id];
+                          setExpandedFileIds((prev) => ({
+                            ...prev,
+                            [file.id]: !prev[file.id],
+                          }));
+                          if (willExpand && file.sheets[0]) {
+                            const hasActiveInFile = file.sheets.some(
+                              (s) => s.id === activeSheetId
+                            );
+                            if (!hasActiveInFile) {
                               setActiveSheetId(file.sheets[0].id);
                             }
-                          }}
-                          className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                          title={`${file.displayName} (${formatBytes(file.sizeBytes)})`}
-                        >
-                          {file.extension === 'csv' ? (
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                          ) : (
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-accent" />
-                          )}
-                          <span className="truncate text-xs font-medium text-text-primary">
-                            {file.displayName}
-                          </span>
-                        </button>
-
-                        {hasAttention && (
-                          <span
-                            aria-hidden="true"
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warning-dot)]"
-                          />
+                          }
+                        }}
+                        className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                        title={`${file.displayName} (${formatBytes(file.sizeBytes)})`}
+                      >
+                        {file.extension === 'csv' ? (
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                        ) : (
+                          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-accent" />
                         )}
+                        <span className="truncate text-xs text-text-primary">
+                          {file.displayName}
+                        </span>
+                      </button>
 
-                        <IconButton
-                          size="xs"
-                          variant="ghost"
-                          disabled={isImporting}
-                          label={`Удалить файл ${file.displayName} из сессии`}
-                          icon={<Trash2 className="h-3 w-3" />}
-                          onClick={() => handleRemoveFile(file.id)}
+                      {hasAttention && (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warning-dot)]"
                         />
+                      )}
+
+                      <IconButton
+                        size="xs"
+                        variant="ghost"
+                        disabled={isImporting}
+                        label={`Убрать файл ${file.displayName} из сессии`}
+                        icon={<Trash2 className="h-3 w-3" />}
+                        onClick={() => handleRemoveFile(file.id)}
+                      />
+                    </div>
+
+                    {file.status === 'error' && file.sheets.length === 0 && (
+                      <div className="ml-5 px-2 py-1 text-[0.6875rem] leading-snug text-[var(--status-danger-text)]">
+                        {file.errorMessage}
                       </div>
+                    )}
 
-                      {file.status === 'error' && file.sheets.length === 0 && (
-                        <div className="ml-6 rounded-[var(--radius-xs)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-2 py-1 text-[11px] leading-snug text-[var(--status-danger-text)]">
-                          {file.errorMessage}
-                        </div>
-                      )}
+                    {isExpanded && file.sheets.length > 0 && (
+                      <div className="ml-3 space-y-0.5 border-l border-border-subtle pl-1.5">
+                        {file.sheets.map((sheet) => {
+                          const status = getReviewSheetStatus(sheet);
+                          const isSelected = activeSheetId === sheet.id;
 
-                      {isExpanded && file.sheets.length > 0 && (
-                        <div className="ml-4 space-y-0.5 border-l border-border-subtle pl-2">
-                          {file.sheets.map((sheet) => {
-                            const status = getReviewSheetStatus(sheet);
-                            const isSelected = activeSheetId === sheet.id;
-
-                            return (
-                              <div
-                                key={sheet.id}
-                                className={cn(
-                                  'flex h-8 items-center justify-between gap-1.5 rounded-[var(--radius-sm)] px-2 transition-colors',
-                                  isSelected
-                                    ? 'bg-accent-subtle text-text-bright'
-                                    : 'hover:bg-surface/60 text-text-primary'
-                                )}
+                          return (
+                            <div
+                              key={sheet.id}
+                              className={cn(
+                                'flex h-7 items-center justify-between gap-1 rounded-[var(--radius-sm)] pl-1.5 pr-1',
+                                isSelected
+                                  ? 'bg-surface text-text-primary'
+                                  : 'hover:bg-surface/60 text-text-secondary hover:text-text-primary'
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedErrorFileId(null);
+                                  setActiveSheetId(sheet.id);
+                                }}
+                                className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-1.5 text-left"
+                                title={sheet.sheetName}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedErrorFileId(null);
-                                    setActiveSheetId(sheet.id);
-                                  }}
-                                  className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
-                                  title={sheet.sheetName}
+                                <span
+                                  className={cn(
+                                    'truncate text-xs',
+                                    status === 'skipped' && 'line-through text-text-muted'
+                                  )}
                                 >
-                                  <span
-                                    className={cn(
-                                      'truncate text-xs',
-                                      status === 'skipped' && 'line-through text-text-muted'
-                                    )}
-                                  >
-                                    {sheet.sheetName}
-                                  </span>
+                                  {sheet.sheetName}
+                                </span>
 
-                                  <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium whitespace-nowrap">
-                                    {status === 'ready' && (
-                                      <>
-                                        <Check className="h-3 w-3 text-[var(--status-success-text)]" />
-                                        <span className="text-[var(--status-success-text)]">
-                                          Готов
-                                        </span>
-                                      </>
-                                    )}
-                                    {status === 'needs-review' && (
-                                      <>
-                                        <AlertTriangle className="h-3 w-3 text-[var(--status-warning-text)]" />
-                                        <span className="text-[var(--status-warning-text)]">
-                                          Проверка
-                                        </span>
-                                      </>
-                                    )}
-                                    {status === 'error' && (
-                                      <>
-                                        <AlertCircle className="h-3 w-3 text-[var(--status-danger-text)]" />
-                                        <span className="text-[var(--status-danger-text)]">
-                                          Ошибка
-                                        </span>
-                                      </>
-                                    )}
-                                    {status === 'skipped' && (
-                                      <span className="text-text-muted">Пропущен</span>
-                                    )}
-                                  </span>
-                                </button>
+                                <span className="flex shrink-0 items-center">
+                                  {status === 'ready' && (
+                                    <Check
+                                      aria-label="Готов к импорту"
+                                      className="h-3 w-3 text-[var(--status-success-text)]"
+                                    />
+                                  )}
+                                  {status === 'needs-review' && (
+                                    <AlertTriangle
+                                      aria-label="Требует проверки"
+                                      className="h-3 w-3 text-[var(--status-warning-text)]"
+                                    />
+                                  )}
+                                  {status === 'error' && (
+                                    <AlertCircle
+                                      aria-label="Ошибка структуры"
+                                      className="h-3 w-3 text-[var(--status-danger-text)]"
+                                    />
+                                  )}
+                                </span>
+                              </button>
 
-                                {status !== 'error' && (
-                                  <IconButton
-                                    size="xs"
-                                    variant="ghost"
-                                    disabled={isImporting}
-                                    label={
-                                      sheet.skipped
-                                        ? `Вернуть лист ${sheet.sheetName}`
-                                        : `Пропустить лист ${sheet.sheetName}`
-                                    }
-                                    icon={
-                                      sheet.skipped ? (
-                                        <RotateCcw className="h-3 w-3" />
-                                      ) : (
-                                        <SkipForward className="h-3 w-3" />
-                                      )
-                                    }
-                                    onClick={() =>
-                                      mutateSheet(sheet.id, (curr) => ({
-                                        ...curr,
-                                        skipped: !curr.skipped,
-                                      }))
-                                    }
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                              {status !== 'error' ? (
+                                <IconButton
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={isImporting}
+                                  label={
+                                    sheet.skipped
+                                      ? `Включить лист ${sheet.sheetName} в импорт`
+                                      : `Исключить лист ${sheet.sheetName} из импорта`
+                                  }
+                                  icon={
+                                    sheet.skipped ? (
+                                      <EyeOff className="h-3 w-3 text-text-muted" />
+                                    ) : (
+                                      <Eye className="h-3 w-3" />
+                                    )
+                                  }
+                                  onClick={() =>
+                                    mutateSheet(sheet.id, (curr) => ({
+                                      ...curr,
+                                      skipped: !curr.skipped,
+                                    }))
+                                  }
+                                />
+                              ) : (
+                                <span className="h-6 w-6 shrink-0" aria-hidden="true" />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="shrink-0 space-y-1.5 border-t border-border-subtle p-2">
+              <div className="flex items-center justify-between gap-2 px-0.5 text-[0.6875rem] text-text-muted tabular-nums">
+                <span>
+                  Файлов: {counts.files} · Листов: {counts.sheets}
+                </span>
+                {isParsingFiles && <span className="text-accent">Чтение…</span>}
               </div>
-            </aside>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full justify-center"
+                disabled={isImporting}
+                onClick={() => sessionAddFileInputRef.current?.click()}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Добавить файлы</span>
+              </Button>
+            </div>
+            </div>
+          </aside>
 
-            {/* Right single active-sheet workspace */}
-            <section
-              aria-label="Предпросмотр активного листа"
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel"
-            >
-              {!activeSheet || !activeFile ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-xs text-text-secondary">
-                  {activeFile?.status === 'error' ? (
-                    <div className="max-w-md space-y-2">
-                      <AlertCircle className="mx-auto h-6 w-6 text-[var(--status-danger-text)]" />
-                      <div className="font-semibold text-text-primary">{activeFile.displayName}</div>
-                      <p className="text-[var(--status-danger-text)]">{activeFile.errorMessage}</p>
-                    </div>
-                  ) : (
-                    'Выберите лист слева для просмотра и настройки структуры.'
-                  )}
-                </div>
-              ) : activeSheet.errorMessage ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
+          {/* Right single active-sheet preview */}
+          <section
+            aria-label="Предпросмотр активного листа"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-panel"
+          >
+            {isParsingFiles && fileDrafts.length === 0 ? (
+              <div className="flex min-h-[18.125rem] flex-1 items-center justify-center p-6 text-xs text-text-muted">
+                Чтение выбранных файлов…
+              </div>
+            ) : !activeSheet || !activeFile ? (
+              <div className="flex min-h-[18.125rem] flex-1 items-center justify-center p-6 text-center text-xs text-text-secondary">
+                {activeFile?.status === 'error' ? (
                   <div className="max-w-md space-y-2">
                     <AlertCircle className="mx-auto h-6 w-6 text-[var(--status-danger-text)]" />
-                    <div className="text-sm font-semibold text-text-bright">
-                      {activeFile.displayName} · {activeSheet.sheetName}
-                    </div>
-                    <p className="text-xs leading-relaxed text-[var(--status-danger-text)]">
-                      {activeSheet.errorMessage}
-                    </p>
-                    <p className="text-xs text-text-muted">
-                      Этот лист не будет загружен, но вы можете продолжить работу с остальными листами.
-                    </p>
+                    <div className="text-text-primary">{activeFile.displayName}</div>
+                    <p className="text-[var(--status-danger-text)]">{activeFile.errorMessage}</p>
                   </div>
+                ) : (
+                  'Выберите лист слева для проверки структуры.'
+                )}
+              </div>
+            ) : activeSheet.errorMessage ? (
+              <div className="flex min-h-[18.125rem] flex-1 items-center justify-center p-6 text-center">
+                <div className="max-w-md space-y-2">
+                  <AlertCircle className="mx-auto h-6 w-6 text-[var(--status-danger-text)]" />
+                  <div className="text-sm text-text-primary">
+                    {activeFile.displayName} · {activeSheet.sheetName}
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--status-danger-text)]">
+                    {activeSheet.errorMessage}
+                  </p>
+                  <p className="text-xs text-text-muted">
+                    Этот лист не войдёт в импорт, остальные листы можно импортировать.
+                  </p>
                 </div>
-              ) : (
-                <>
-                  {/* Active sheet metadata & controls bar */}
-                  <div className="shrink-0 space-y-2 border-b border-border-subtle px-4 py-3">
-                    <div className="flex items-center justify-between gap-3 min-w-0">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="truncate text-xs font-semibold text-text-bright">
-                            {activeFile.displayName}
-                          </span>
-                          <span className="text-text-muted">/</span>
-                          <span className="truncate text-xs font-medium text-text-primary">
-                            {activeSheet.sheetName}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-text-secondary tabular-nums">
-                          <span>Строк: {activeSheet.rawRows.length}</span>
-                          <span>·</span>
-                          <span>Столбцов: {activeSheet.columnCount}</span>
-                          <span>·</span>
-                          <span>
-                            {activeSheet.headerRowIndex === null
-                              ? 'Режим: без заголовков'
-                              : `Заголовки: строка ${activeSheet.headerRowIndex + 1}`}
-                          </span>
-                          <span>·</span>
-                          <span>{activeSheet.confidenceReason}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {getReviewSheetStatus(activeSheet) === 'needs-review' && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            disabled={isImporting}
-                            onClick={() =>
-                              mutateSheet(activeSheet.id, (curr) => ({
-                                ...curr,
-                                confirmedByUser: true,
-                              }))
-                            }
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Подтвердить структуру</span>
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          active={activeSheet.headerRowIndex === null}
-                          disabled={isImporting}
-                          onClick={() =>
-                            mutateSheet(activeSheet.id, (curr) =>
-                              updateSheetHeaderRow(
-                                curr,
-                                curr.headerRowIndex === null ? 0 : null
-                              )
-                            )
-                          }
-                        >
-                          {activeSheet.headerRowIndex === null
-                            ? 'Включить строку заголовков'
-                            : 'Без заголовков'}
-                        </Button>
-
-                        {similarTargets.length > 0 && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={isImporting}
-                            onClick={() => setConfirmSimilarOpen((prev) => !prev)}
-                          >
-                            <CopyCheck className="h-3.5 w-3.5" />
-                            <span>
-                              Применить к похожим ({similarTargets.length})
-                            </span>
-                          </Button>
-                        )}
-
-                        {folders.length > 0 && (
-                          <div className="flex items-center gap-1.5">
-                            <FolderOpen className="h-3.5 w-3.5 text-text-muted" />
-                            <div className="w-40">
-                              <Select
-                                ariaLabel={`Папка для файла ${activeFile.displayName}`}
-                                disabled={isImporting}
-                                value={
-                                  activeFile.folderIdOverride === undefined
-                                    ? INHERIT_FOLDER_VALUE
-                                    : activeFile.folderIdOverride ?? ROOT_FOLDER_VALUE
-                                }
-                                onValueChange={(next) => {
-                                  const nextOverride =
-                                    next === INHERIT_FOLDER_VALUE
-                                      ? undefined
-                                      : next === ROOT_FOLDER_VALUE
-                                        ? null
-                                        : next;
-                                  setFileDrafts((prev) =>
-                                    prev.map((f) =>
-                                      f.id === activeFile.id
-                                        ? { ...f, folderIdOverride: nextOverride }
-                                        : f
-                                    )
-                                  );
-                                }}
-                                options={[
-                                  {
-                                    value: INHERIT_FOLDER_VALUE,
-                                    label: 'Папка сессии',
-                                  },
-                                  ...folderOptions,
-                                ]}
-                                className="h-7 text-[11px]"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <span className="text-[11px] text-text-muted">
-                        Перетащите маркер или нажмите на номер строки для шапки · 🔑 задаёт ключ
+              </div>
+            ) : (
+              <>
+                {/* Compact active sheet bar */}
+                <div className="shrink-0 space-y-1 border-b border-border-subtle px-3 py-1.5">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      <span className="truncate text-xs text-text-secondary">
+                        {activeFile.displayName}
+                      </span>
+                      <span className="text-text-muted">/</span>
+                      <span className="truncate text-xs text-text-primary">
+                        {activeSheet.sheetName}
                       </span>
                     </div>
 
-                    {confirmSimilarOpen && similarTargets.length > 0 && (
-                      <div className="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-accent-border bg-accent-subtle px-3 py-2 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium text-text-bright">
-                            Применить строку заголовков и ключевой столбец к {similarTargets.length}{' '}
-                            листам?
-                          </div>
-                          <div className="truncate text-[11px] text-text-secondary">
-                            Листы:{' '}
-                            {similarTargets
-                              .map((t) => `${t.fileName} / ${t.sheet.sheetName}`)
-                              .join(', ')}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setConfirmSimilarOpen(false)}
-                          >
-                            Отмена
-                          </Button>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={handleApplySimilarSettings}
-                          >
-                            Применить
-                          </Button>
-                        </div>
-                      </div>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {unexcludedSuspiciousIndices.length > 0 && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="h-6 px-2 text-[0.6875rem]"
+                          disabled={isImporting}
+                          onClick={handleExcludeSuspiciousRows}
+                        >
+                          <EyeOff className="h-3 w-3" />
+                          <span>Подозрительные ({unexcludedSuspiciousIndices.length})</span>
+                        </Button>
+                      )}
+
+                      {getReviewSheetStatus(activeSheet) === 'needs-review' && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="h-6 px-2 text-[0.6875rem]"
+                          disabled={isImporting}
+                          onClick={() =>
+                            mutateSheet(activeSheet.id, (curr) => ({
+                              ...curr,
+                              confirmedByUser: true,
+                            }))
+                          }
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>Подтвердить</span>
+                        </Button>
+                      )}
+
+                      <span className="shrink-0 text-[0.6875rem] text-text-muted tabular-nums">
+                        {activeImportedCounts.rows} стр. · {activeImportedCounts.columns} стлб
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Interactive preview table with draggable/clickable header marker & row checkboxes */}
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <table className="w-max min-w-full border-collapse text-xs">
-                      <thead className="sticky top-0 z-10 bg-panel-subtle">
-                        <tr className="h-8 border-b border-border-subtle">
-                          <th
-                            title="Маркер строки заголовков"
-                            className="w-10 border-r border-border-subtle px-1.5 text-center font-medium text-text-muted"
-                          >
-                            Шапка
-                          </th>
-                          <th
-                            title="Включить строку в импорт"
-                            className="w-9 border-r border-border-subtle px-1.5 text-center font-medium text-text-muted"
-                          >
-                            Имп.
-                          </th>
-                          <th className="w-10 border-r border-border-subtle px-2 text-right font-mono text-[11px] font-medium text-text-muted">
-                            #
-                          </th>
-                          {activeSheet.columns.map((col) => {
-                            const isKey = activeSheet.keyColumnId === col.id;
-                            return (
-                              <th
-                                key={col.id}
-                                className={cn(
-                                  'min-w-[130px] max-w-[220px] border-r border-border-subtle px-2 text-left font-medium',
-                                  isKey ? 'bg-accent-subtle text-text-bright' : 'text-text-primary'
-                                )}
-                              >
-                                <div className="flex items-center justify-between gap-1.5 min-w-0">
-                                  <span
-                                    className="truncate"
-                                    title={
-                                      col.originalHeader && col.originalHeader !== col.label
-                                        ? `${col.label} (исходно: ${col.originalHeader})`
-                                        : col.label
-                                    }
-                                  >
-                                    {col.label}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    disabled={isImporting}
-                                    aria-pressed={isKey}
-                                    aria-label={
-                                      isKey
-                                        ? `Снять ключевой столбец ${col.label}`
-                                        : `Назначить ключевым столбец ${col.label}`
-                                    }
-                                    title={
-                                      isKey
-                                        ? 'Ключевой столбец (нажмите чтобы снять)'
-                                        : 'Сделать ключевым столбцом'
-                                    }
-                                    onClick={() =>
-                                      mutateSheet(activeSheet.id, (curr) => ({
-                                        ...curr,
-                                        keyColumnId: curr.keyColumnId === col.id ? null : col.id,
-                                        confirmedByUser: true,
-                                      }))
-                                    }
-                                    className={cn(
-                                      'focus-ring inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors',
-                                      isKey
-                                        ? 'bg-accent text-white'
-                                        : 'text-text-muted hover:bg-surface hover:text-text-primary'
-                                    )}
-                                  >
-                                    <KeyRound className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              </th>
-                            );
-                          })}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {previewRows.map((row, rowIndex) => {
-                          const isHeaderRow = activeSheet.headerRowIndex === rowIndex;
-                          const isBeforeHeader =
-                            activeSheet.headerRowIndex !== null &&
-                            rowIndex < activeSheet.headerRowIndex;
-                          const isExcluded =
-                            !isHeaderRow && !isBeforeHeader && activeExcludedSet.has(rowIndex);
-                          const isEmpty = isRowCompletelyEmpty(row);
-                          const isSummary = isLikelySummaryRow(row);
+                  {/* Single-line contextual warnings only when relevant */}
+                  {(getReviewSheetStatus(activeSheet) === 'needs-review' ||
+                    activeSheet.excludedColumnIds.length >= activeSheet.columns.length ||
+                    headerNormalizationWarning ||
+                    activeKeyIssues.emptyCount > 0 ||
+                    activeKeyIssues.duplicateCount > 0) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] tabular-nums">
+                      {activeSheet.excludedColumnIds.length >= activeSheet.columns.length && (
+                        <span className="text-[var(--status-danger-text)]">
+                          Все столбцы отключены — включите хотя бы один столбец для импорта.
+                        </span>
+                      )}
+                      {getReviewSheetStatus(activeSheet) === 'needs-review' && (
+                        <span className="text-[var(--status-warning-text)]">
+                          {activeSheet.confidenceReason}
+                        </span>
+                      )}
+                      {headerNormalizationWarning && (
+                        <span className="text-text-muted">{headerNormalizationWarning}</span>
+                      )}
+                      {activeKeyColumnLabel &&
+                        (activeKeyIssues.emptyCount > 0 || activeKeyIssues.duplicateCount > 0) && (
+                          <span className="text-[var(--status-warning-text)]">
+                            Ключ «{activeKeyColumnLabel}»:
+                            {activeKeyIssues.emptyCount > 0 &&
+                              ` пустых — ${activeKeyIssues.emptyCount}`}
+                            {activeKeyIssues.emptyCount > 0 &&
+                              activeKeyIssues.duplicateCount > 0 &&
+                              ','}
+                            {activeKeyIssues.duplicateCount > 0 &&
+                              ` повторов — ${activeKeyIssues.duplicateCount}`}
+                          </span>
+                        )}
+                    </div>
+                  )}
+                </div>
 
-                          return (
-                            <tr
-                              key={rowIndex}
-                              onDragOver={(event) => {
-                                if (draggingHeaderMarker) {
-                                  event.preventDefault();
-                                }
+                {/* Clean preview table: slim column controls + direct row click for header selection */}
+                <ControlledContextMenu
+                  open={rowMenuOpen}
+                  onOpenChange={(open) => {
+                    if (open && contextRowIndexRef.current === null) {
+                      setRowMenuOpen(false);
+                      return;
+                    }
+                    setRowMenuOpen(open);
+                  }}
+                  trigger={
+                    <div
+                      onContextMenu={(event) => {
+                        const targetEl = event.target instanceof Element ? event.target : null;
+                        const rowEl = targetEl?.closest<HTMLElement>('[data-preview-row-index]');
+                        const idx = rowEl ? Number(rowEl.dataset.previewRowIndex) : NaN;
+                        const validIdx = Number.isFinite(idx) ? idx : null;
+                        contextRowIndexRef.current = validIdx;
+                        setContextRowIndex(validIdx);
+                      }}
+                      onTouchStart={(event) => {
+                        const targetEl = event.target instanceof Element ? event.target : null;
+                        const rowEl = targetEl?.closest<HTMLElement>('[data-preview-row-index]');
+                        const idx = rowEl ? Number(rowEl.dataset.previewRowIndex) : NaN;
+                        const validIdx = Number.isFinite(idx) ? idx : null;
+                        contextRowIndexRef.current = validIdx;
+                        setContextRowIndex(validIdx);
+                      }}
+                      className="h-[15.875rem] shrink-0 overflow-auto"
+                    >
+                      <table
+                        style={{ width: `${previewTableWidth}px` }}
+                        className="min-w-full table-fixed border-separate border-spacing-0 text-xs"
+                      >
+                        <colgroup>
+                          <col style={{ width: `${scaledIndexColWidth}px` }} />
+                          {activeSheet.columns.map((col) => (
+                            <col
+                              key={col.id}
+                              style={{
+                                width: `${Math.round((previewColumnWidths[col.id] ?? 120) * uiScale)}px`,
                               }}
-                              onDrop={(event) => {
-                                if (!draggingHeaderMarker) return;
-                                event.preventDefault();
-                                setDraggingHeaderMarker(false);
-                                mutateSheet(activeSheet.id, (curr) =>
-                                  updateSheetHeaderRow(curr, rowIndex)
-                                );
-                              }}
-                              className={cn(
-                                'h-8 border-b border-border-subtle transition-colors',
-                                isHeaderRow && 'bg-accent-subtle/75 font-medium',
-                                (isBeforeHeader || isExcluded) && 'bg-surface/45 text-text-muted'
-                              )}
-                            >
-                              {/* Draggable / clickable header row marker */}
-                              <td className="border-r border-border-subtle px-1 text-center">
-                                <button
-                                  type="button"
-                                  draggable={!isImporting}
-                                  disabled={isImporting}
-                                  aria-label={`Выбрать строку ${rowIndex + 1} как строку заголовков`}
-                                  title={
-                                    isHeaderRow
-                                      ? 'Текущая строка заголовков (перетащите на другую строку)'
-                                      : `Назначить строку ${rowIndex + 1} заголовками`
-                                  }
-                                  onDragStart={() => setDraggingHeaderMarker(true)}
-                                  onDragEnd={() => setDraggingHeaderMarker(false)}
-                                  onClick={() =>
-                                    mutateSheet(activeSheet.id, (curr) =>
-                                      updateSheetHeaderRow(curr, rowIndex)
-                                    )
-                                  }
+                            />
+                          ))}
+                        </colgroup>
+                        <thead className="sticky top-0 z-10 bg-panel-subtle">
+                          <tr className="h-7">
+                            <th className="border-r border-b border-border-subtle px-2 text-right font-mono text-[0.625rem] font-normal text-text-muted">
+                              #
+                            </th>
+                            {activeSheet.columns.map((col) => {
+                              const isExcludedCol = activeSheet.excludedColumnIds.includes(col.id);
+                              const isKey = !isExcludedCol && activeSheet.keyColumnId === col.id;
+                              const colCode = toSpreadsheetColumnCode(col.index);
+
+                              return (
+                                <th
+                                  key={col.id}
                                   className={cn(
-                                    'focus-ring inline-flex h-6 w-7 cursor-grab items-center justify-center rounded-[4px] active:cursor-grabbing',
-                                    isHeaderRow
-                                      ? 'bg-accent text-white'
-                                      : 'text-text-muted hover:bg-surface hover:text-text-primary'
+                                    'border-r border-b border-border-subtle px-2 text-left font-normal transition-opacity',
+                                    isExcludedCol
+                                      ? 'bg-surface/65 text-text-muted opacity-45'
+                                      : isKey
+                                        ? 'bg-accent-subtle/45 text-text-secondary'
+                                        : 'text-text-muted'
                                   )}
                                 >
-                                  <GripVertical className="h-3.5 w-3.5" />
-                                </button>
-                              </td>
+                                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                    <span
+                                      className={cn(
+                                        'font-mono text-[0.625rem] tracking-wider',
+                                        isExcludedCol && 'line-through'
+                                      )}
+                                    >
+                                      {colCode}
+                                    </span>
 
-                              {/* Row inclusion checkbox */}
-                              <td className="border-r border-border-subtle px-1 text-center">
-                                {isHeaderRow ? (
-                                  <span className="text-[10px] font-semibold text-accent">
-                                    Ш
-                                  </span>
-                                ) : isBeforeHeader ? (
-                                  <span
-                                    title="Строка выше заголовка не попадёт в импорт"
-                                    className="text-[10px] text-text-muted"
-                                  >
-                                    —
-                                  </span>
-                                ) : (
-                                  <input
-                                    type="checkbox"
-                                    disabled={isImporting}
-                                    checked={!isExcluded}
-                                    aria-label={`Включить строку ${rowIndex + 1} в импорт`}
-                                    title={
-                                      isExcluded
-                                        ? isEmpty
-                                          ? 'Пустая строка исключена (можно включить)'
-                                          : isSummary
-                                            ? 'Итоговая строка исключена (можно включить)'
-                                            : 'Строка исключена вручную'
-                                        : 'Строка войдёт в импорт'
-                                    }
-                                    onChange={() =>
-                                      mutateSheet(activeSheet.id, (curr) => {
-                                        const set = new Set(curr.excludedRowIndices);
-                                        if (set.has(rowIndex)) {
-                                          set.delete(rowIndex);
-                                        } else {
-                                          set.add(rowIndex);
+                                    <div className="flex shrink-0 items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isImporting || isExcludedCol}
+                                        aria-pressed={isKey}
+                                        aria-label={
+                                          isKey
+                                            ? `Снять ключевой столбец ${colCode}`
+                                            : `Назначить ключевым столбец ${colCode}`
                                         }
-                                        return {
-                                          ...curr,
-                                          excludedRowIndices: Array.from(set),
-                                          confirmedByUser: true,
-                                        };
-                                      })
-                                    }
-                                    className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-default)]"
-                                  />
+                                        title={
+                                          isExcludedCol
+                                            ? 'Столбец отключён'
+                                            : isKey
+                                              ? 'Ключевой столбец (нажмите чтобы снять)'
+                                              : 'Сделать ключевым столбцом'
+                                        }
+                                        onClick={() =>
+                                          mutateSheet(activeSheet.id, (curr) => ({
+                                            ...curr,
+                                            keyColumnId: curr.keyColumnId === col.id ? null : col.id,
+                                            confirmedByUser: true,
+                                          }))
+                                        }
+                                        className={cn(
+                                          'focus-ring inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] transition-colors disabled:cursor-not-allowed disabled:opacity-35',
+                                          isKey
+                                            ? 'bg-accent text-white'
+                                            : 'text-text-muted hover:bg-surface hover:text-text-primary'
+                                        )}
+                                      >
+                                        <KeyRound className="h-3 w-3" />
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        disabled={isImporting}
+                                        aria-pressed={isExcludedCol}
+                                        aria-label={
+                                          isExcludedCol
+                                            ? `Включить столбец ${colCode} в импорт`
+                                            : `Отключить столбец ${colCode} от импорта`
+                                        }
+                                        title={
+                                          isExcludedCol
+                                            ? 'Включить столбец в импорт'
+                                            : 'Отключить столбец от импорта'
+                                        }
+                                        onClick={() =>
+                                          mutateSheet(activeSheet.id, (curr) => {
+                                            const exists = curr.excludedColumnIds.includes(col.id);
+                                            const nextExcluded = exists
+                                              ? curr.excludedColumnIds.filter((id) => id !== col.id)
+                                              : [...curr.excludedColumnIds, col.id];
+                                            return {
+                                              ...curr,
+                                              excludedColumnIds: nextExcluded,
+                                              keyColumnId:
+                                                !exists && curr.keyColumnId === col.id
+                                                  ? null
+                                                  : curr.keyColumnId,
+                                              confirmedByUser: true,
+                                            };
+                                          })
+                                        }
+                                        className={cn(
+                                          'focus-ring inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] transition-colors',
+                                          isExcludedCol
+                                            ? 'text-[var(--status-warning-text)] hover:bg-surface'
+                                            : 'text-text-muted hover:bg-surface hover:text-text-primary'
+                                        )}
+                                      >
+                                        {isExcludedCol ? (
+                                          <EyeOff className="h-3 w-3" />
+                                        ) : (
+                                          <Eye className="h-3 w-3" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previewRows.map((row, rowIndex) => {
+                            const isHeaderRow = activeSheet.headerRowIndex === rowIndex;
+                            const isBeforeHeader =
+                              activeSheet.headerRowIndex !== null &&
+                              rowIndex < activeSheet.headerRowIndex;
+                            const isExcluded =
+                              !isHeaderRow && !isBeforeHeader && activeExcludedSet.has(rowIndex);
+                            const suspicious = suspiciousMap.get(rowIndex);
+
+                            return (
+                              <tr
+                                key={rowIndex}
+                                data-preview-row-index={rowIndex}
+                                onClick={() => {
+                                  if (isImporting) return;
+                                  mutateSheet(activeSheet.id, (curr) =>
+                                    updateSheetHeaderRow(curr, rowIndex)
+                                  );
+                                }}
+                                title="Нажмите на строку, чтобы выбрать её как строку заголовков (ПКМ — скрыть/вернуть строку)"
+                                className={cn(
+                                  'h-7 cursor-pointer',
+                                  isHeaderRow
+                                    ? 'bg-accent-subtle text-text-primary'
+                                    : isBeforeHeader || isExcluded
+                                      ? 'bg-surface/45 text-text-muted hover:bg-surface/65'
+                                      : 'hover:bg-surface/55 text-text-secondary'
                                 )}
-                              </td>
-
-                              <td className="border-r border-border-subtle px-1 text-right font-mono text-[11px] tabular-nums text-text-muted">
-                                <button
-                                  type="button"
-                                  disabled={isImporting}
-                                  title={`Назначить строку ${rowIndex + 1} заголовками`}
-                                  onClick={() =>
-                                    mutateSheet(activeSheet.id, (curr) =>
-                                      updateSheetHeaderRow(curr, rowIndex)
-                                    )
-                                  }
-                                  className="focus-ring w-full cursor-pointer rounded-[3px] px-1 text-right hover:bg-surface hover:text-text-primary"
-                                >
-                                  {rowIndex + 1}
-                                </button>
-                              </td>
-
-                              {activeSheet.columns.map((col) => {
-                                const cellVal = row[col.index] ?? null;
-                                const formatted = formatSourceCellDisplay(cellVal, col.detectedType);
-                                return (
-                                  <td
-                                    key={col.id}
-                                    className={cn(
-                                      'max-w-[220px] truncate border-r border-border-subtle px-2',
-                                      (isBeforeHeader || isExcluded) && 'line-through opacity-60',
-                                      typeof cellVal === 'number' && 'tabular-nums'
+                              >
+                                <td className="border-r border-b border-border-subtle px-2 text-right font-mono text-[0.6875rem] tabular-nums text-text-muted">
+                                  <div className="flex items-center justify-end gap-1">
+                                    {suspicious && !isExcluded && !isHeaderRow && !isBeforeHeader && (
+                                      <span
+                                        title={getSuspiciousLabel(suspicious.reason)}
+                                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warning-dot)]"
+                                      />
                                     )}
-                                    title={formatted}
-                                  >
-                                    {formatted}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    {activeSheet.rawRows.length > PREVIEW_ROW_LIMIT && (
-                      <div className="border-t border-border-subtle bg-panel-subtle px-3 py-2 text-[11px] text-text-muted tabular-nums">
-                        Показаны первые {PREVIEW_ROW_LIMIT} из {activeSheet.rawRows.length} строк
-                        исходного листа.
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </section>
-          </div>
-        )}
+                                    <span className={cn(isHeaderRow && 'text-accent')}>
+                                      {rowIndex + 1}
+                                    </span>
+                                  </div>
+                                </td>
+
+                                {activeSheet.columns.map((col) => {
+                                  const isExcludedCol = activeSheet.excludedColumnIds.includes(
+                                    col.id
+                                  );
+                                  const cellVal = row[col.index] ?? null;
+                                  const formatted = formatSourceCellDisplay(
+                                    cellVal,
+                                    col.detectedType
+                                  );
+                                  return (
+                                    <td
+                                      key={col.id}
+                                      className={cn(
+                                        'truncate border-r border-b border-border-subtle px-2 transition-opacity',
+                                        isExcludedCol && 'bg-surface/45 opacity-40',
+                                        (isBeforeHeader || isExcluded) &&
+                                          'line-through opacity-60',
+                                        typeof cellVal === 'number' && 'tabular-nums'
+                                      )}
+                                      title={formatted}
+                                    >
+                                      {formatted}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      {activeSheet.rawRows.length > PREVIEW_ROW_LIMIT && (
+                        <div className="border-t border-border-subtle bg-panel-subtle px-3 py-2 text-[0.6875rem] text-text-muted tabular-nums">
+                          Показаны первые {PREVIEW_ROW_LIMIT} из {activeSheet.rawRows.length} строк
+                          исходного листа.
+                        </div>
+                      )}
+                    </div>
+                  }
+                >
+                  {renderRowContextMenu()}
+                </ControlledContextMenu>
+              </>
+            )}
+          </section>
+        </div>
       </div>
     </Dialog>
   );

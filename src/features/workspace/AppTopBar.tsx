@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -23,8 +22,8 @@ interface AppTopBarProps {
   project: Project;
   explorerVisible: boolean;
   inspectorVisible: boolean;
+  inspectorDisabled?: boolean;
   bottomPanelVisible: boolean;
-  globalSearchSlot?: ReactNode;
   onGoHome: () => void;
   onEditProject: () => void;
   onToggleFavorite: () => void;
@@ -39,8 +38,8 @@ export function AppTopBar({
   project,
   explorerVisible,
   inspectorVisible,
+  inspectorDisabled = false,
   bottomPanelVisible,
-  globalSearchSlot,
   onGoHome,
   onEditProject,
   onToggleFavorite,
@@ -63,14 +62,14 @@ export function AppTopBar({
             <button
               type="button"
               aria-label={`Меню проекта «${project.name}»`}
-              className="focus-ring inline-flex h-8 max-w-[260px] shrink-0 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 text-[13px] font-medium text-text-primary transition-colors hover:bg-surface/60 hover:text-text-bright"
+              className="focus-ring inline-flex h-8 max-w-[16.25rem] shrink-0 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-2.5 text-[0.8125rem] text-text-primary transition-colors hover:bg-surface/60"
             >
               {project.isFavorite && (
                 <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[var(--status-warning-dot)]" />
               )}
               <span className="truncate">{project.name}</span>
               {project.isArchived && (
-                <span className="shrink-0 rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+                <span className="shrink-0 rounded-[var(--radius-xs)] border border-border-subtle bg-surface px-1.5 py-px text-[0.625rem] text-text-muted">
                   Архив
                 </span>
               )}
@@ -123,13 +122,6 @@ export function AppTopBar({
             Удалить проект
           </MenuItem>
         </Menu>
-
-        {globalSearchSlot && (
-          <>
-            <Divider orientation="vertical" className="mx-0.5" />
-            {globalSearchSlot}
-          </>
-        )}
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
@@ -141,8 +133,8 @@ export function AppTopBar({
           aria-pressed={explorerVisible}
           tooltipSide="bottom"
           onClick={onToggleExplorer}
-          className="rounded-[7px]"
-          icon={<PanelLeft className="h-[18px] w-[18px]" />}
+          className="rounded-[0.4375rem]"
+          icon={<PanelLeft className="h-[1.125rem] w-[1.125rem]" />}
         />
 
         <IconButton
@@ -153,20 +145,27 @@ export function AppTopBar({
           aria-pressed={bottomPanelVisible}
           tooltipSide="bottom"
           onClick={onToggleBottomPanel}
-          className="rounded-[7px]"
-          icon={<PanelBottom className="h-[18px] w-[18px]" />}
+          className="rounded-[0.4375rem]"
+          icon={<PanelBottom className="h-[1.125rem] w-[1.125rem]" />}
         />
 
         <IconButton
           size="md"
           variant="ghost"
           active={inspectorVisible}
-          label={inspectorVisible ? 'Скрыть инспектор' : 'Показать инспектор'}
+          disabled={inspectorDisabled}
+          label={
+            inspectorDisabled
+              ? 'Выберите папку, файл, лист или строку для открытия инспектора'
+              : inspectorVisible
+                ? 'Скрыть инспектор'
+                : 'Показать инспектор'
+          }
           aria-pressed={inspectorVisible}
           tooltipSide="bottom"
           onClick={onToggleInspector}
-          className="rounded-[7px]"
-          icon={<PanelRight className="h-[18px] w-[18px]" />}
+          className="rounded-[0.4375rem]"
+          icon={<PanelRight className="h-[1.125rem] w-[1.125rem]" />}
         />
 
         <Divider orientation="vertical" className="mx-1" />

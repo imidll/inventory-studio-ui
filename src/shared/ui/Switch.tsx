@@ -28,7 +28,7 @@ export function Switch({
           disabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
         )}
       >
-        <span className="text-[13px] font-medium text-text-primary">{label}</span>
+        <span className="text-[0.8125rem] text-text-primary">{label}</span>
         {description && (
           <span className="mt-0.5 text-xs text-text-secondary">{description}</span>
         )}

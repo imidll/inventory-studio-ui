@@ -38,7 +38,7 @@ export function Tooltip({
         <BaseTooltip.Positioner side={side} sideOffset={sideOffset} className="z-50">
           <BaseTooltip.Popup
             className={cn(
-              'rounded-[var(--radius-sm)] border border-border-default bg-elevated px-2 py-1 text-[11px] font-medium text-text-primary shadow-[var(--shadow-md)]',
+              'rounded-[var(--radius-sm)] border border-border-default bg-elevated px-2 py-1 text-[0.6875rem] text-text-primary shadow-[var(--shadow-md)]',
               'transition-[opacity,transform,scale] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
               'data-[starting-style]:opacity-0 data-[starting-style]:scale-95',
               'data-[ending-style]:opacity-0 data-[ending-style]:scale-95'

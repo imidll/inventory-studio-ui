@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import type { SourceCellValue } from '@/entities/source/types';
 import {
   analyzeSheetStructure,
-  areStructuresSimilar,
   buildColumnsForHeaderRow,
   buildDatasetRowsFromMatrix,
-  getStructureSignature,
 } from '@/features/sources/lib/sheetAnalyzer';
 
 test('recognizes confident first-row header cleanly', () => {
@@ -35,7 +33,7 @@ test('marks shifted title-banner header as low confidence for manual confirmatio
   const analysis = analyzeSheetStructure(matrix);
   assert.equal(analysis.recommendedHeaderRowIndex, 2);
   assert.equal(analysis.confidence, 'low');
-  assert.ok(analysis.autoExcludedRowIndices.includes(4));
+  assert.ok(analysis.suspiciousRows.some((item) => item.rowIndex === 4 && item.reason === 'summary'));
 });
 
 test('preserves duplicate and empty column headers with stable col_N identifiers', () => {
@@ -72,29 +70,4 @@ test('supports headerless mode (headerRowIndex = null) without losing row 0', ()
   assert.equal(rows.length, 2);
   assert.equal(rows[0]?.cells.col_0, 'INV-01');
   assert.equal(rows[1]?.cells.col_0, 'INV-02');
-});
-
-test('detects similar structures accurately and rejects mismatched ones', () => {
-  const colsA = buildColumnsForHeaderRow(
-    [['Инвентарный номер', 'Наименование', 'Количество', 'Стоимость']],
-    0,
-    4
-  );
-  const colsB = buildColumnsForHeaderRow(
-    [['Инвентарный номер', 'Наименование', 'Количество', 'Стоимость', 'Примечание']],
-    0,
-    5
-  );
-  const colsC = buildColumnsForHeaderRow(
-    [['ФИО МОЛ', 'Подразделение', 'Телефон', 'Кабинет']],
-    0,
-    4
-  );
-
-  const sigA = getStructureSignature(colsA, 0);
-  const sigB = getStructureSignature(colsB, 0);
-  const sigC = getStructureSignature(colsC, 0);
-
-  assert.equal(areStructuresSimilar(sigA, sigB), true);
-  assert.equal(areStructuresSimilar(sigA, sigC), false);
 });

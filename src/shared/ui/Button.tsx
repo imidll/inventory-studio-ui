@@ -32,7 +32,7 @@ const activeButtonClass =
 
 const sizeClasses: Record<ButtonSize, string> = {
   sm: 'h-[var(--control-sm)] px-2.5 text-xs gap-1.5 rounded-[var(--radius-sm)]',
-  md: 'h-[var(--control-md)] px-3 text-[13px] gap-2 rounded-[var(--radius-sm)]',
+  md: 'h-[var(--control-md)] px-3 text-[0.8125rem] gap-2 rounded-[var(--radius-sm)]',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
@@ -53,7 +53,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={type}
         className={cn(
-          'focus-ring inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0 select-none [&_svg]:shrink-0',
+          'focus-ring inline-flex items-center justify-center whitespace-nowrap shrink-0 select-none [&_svg]:shrink-0',
           'transition-[background-color,border-color,color,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
           'cursor-pointer data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45',
           active ? activeButtonClass : variantClasses[variant],

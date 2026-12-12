@@ -42,15 +42,15 @@ export function ProjectCard({
         }
       }}
       className={cn(
-        'focus-ring group flex h-[188px] flex-col justify-between rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-4 text-left shadow-[var(--shadow-sm)] outline-none',
+        'focus-ring group flex h-[11.75rem] flex-col justify-between rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-4 text-left shadow-[var(--shadow-sm)] outline-none',
         'cursor-pointer transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
         'hover:border-border-default hover:bg-panel-subtle'
       )}
     >
       <div className="space-y-2.5 min-w-0">
         <div className="flex items-start justify-between gap-2 min-w-0">
-          <div className="h-[36px] min-w-0 flex-1 overflow-hidden">
-            <span className="line-clamp-2 break-words text-[13px] font-medium leading-[18px] text-text-primary group-hover:text-text-bright">
+          <div className="h-[2.25rem] min-w-0 flex-1 overflow-hidden">
+            <span className="line-clamp-2 break-words text-[0.8125rem] leading-[1.125rem] text-text-primary">
               {project.name}
             </span>
           </div>
@@ -61,12 +61,12 @@ export function ProjectCard({
             onKeyDown={(event) => event.stopPropagation()}
           >
             {project.isArchived && (
-              <span className="shrink-0 rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+              <span className="shrink-0 rounded-[var(--radius-xs)] border border-border-subtle bg-surface px-1.5 py-px text-[0.625rem] text-text-muted">
                 Архив
               </span>
             )}
             {project.isDemo && (
-              <span className="shrink-0 rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+              <span className="shrink-0 rounded-[var(--radius-xs)] border border-border-subtle bg-surface px-1.5 py-px text-[0.625rem] text-text-muted">
                 Демо
               </span>
             )}
@@ -140,7 +140,7 @@ export function ProjectCard({
 
         <p
           className={cn(
-            'h-[36px] overflow-hidden text-xs leading-[18px] line-clamp-2 break-words',
+            'h-[2.25rem] overflow-hidden text-xs leading-[1.125rem] line-clamp-2 break-words',
             project.description ? 'text-text-secondary' : 'text-text-muted'
           )}
         >
@@ -150,27 +150,27 @@ export function ProjectCard({
 
       <div className="grid grid-cols-4 gap-2 pt-2">
         <div className="min-w-0">
-          <div className="truncate text-[11px] leading-4 text-text-muted">Источники</div>
-          <div className="text-[13px] font-semibold leading-5 tabular-nums text-text-primary">
+          <div className="truncate text-[0.6875rem] leading-4 text-text-muted">Источники</div>
+          <div className="text-[0.8125rem] leading-5 tabular-nums text-text-primary">
             {formatMetricCount(metrics.sourcesCount)}
           </div>
         </div>
 
         <div className="min-w-0">
-          <div className="truncate text-[11px] leading-4 text-text-muted">Строки</div>
-          <div className="text-[13px] font-semibold leading-5 tabular-nums text-text-primary">
+          <div className="truncate text-[0.6875rem] leading-4 text-text-muted">Строки</div>
+          <div className="text-[0.8125rem] leading-5 tabular-nums text-text-primary">
             {formatMetricCount(metrics.rowsCount)}
           </div>
         </div>
 
         <div className="min-w-0">
-          <div className="truncate text-[11px] leading-4 text-text-muted">Замечания</div>
-          <div className={cn('text-[13px] font-semibold leading-5 tabular-nums', remarksColorClass)}>
+          <div className="truncate text-[0.6875rem] leading-4 text-text-muted">Замечания</div>
+          <div className={cn('text-[0.8125rem] leading-5 tabular-nums', remarksColorClass)}>
             {formatMetricCount(metrics.remarksCount)}
           </div>
           <div
             className={cn(
-              'h-3.5 truncate text-[11px] leading-3.5 tabular-nums',
+              'h-3.5 truncate text-[0.6875rem] leading-3.5 tabular-nums',
               metrics.criticalRemarksCount > 0
                 ? 'text-[var(--status-danger-text)]'
                 : 'text-text-muted'
@@ -181,10 +181,10 @@ export function ProjectCard({
         </div>
 
         <div className="min-w-0 text-right">
-          <div className="truncate text-[11px] leading-4 text-text-muted">Проверка</div>
+          <div className="truncate text-[0.6875rem] leading-4 text-text-muted">Проверка</div>
           <div
             className={cn(
-              'text-[12px] font-medium leading-5 tabular-nums',
+              'text-xs leading-5 tabular-nums',
               metrics.lastAuditAt ? 'text-text-primary' : 'text-text-muted'
             )}
           >

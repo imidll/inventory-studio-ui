@@ -20,7 +20,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         autoComplete={autoComplete}
         aria-invalid={invalid || undefined}
         className={cn(
-          'h-[var(--control-md)] w-full rounded-[var(--radius-sm)] border bg-panel px-2.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none',
+          'h-[var(--control-md)] w-full rounded-[var(--radius-sm)] border bg-panel px-2.5 text-[0.8125rem] text-text-primary placeholder:text-text-muted outline-none',
           'transition-[border-color,background-color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
           'data-[disabled]:cursor-not-allowed data-[disabled]:bg-surface data-[disabled]:opacity-55',
           invalid
@@ -28,7 +28,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             : active
               ? 'border-accent hover:border-accent focus:border-accent'
               : 'border-border-default hover:border-border-strong focus:border-accent',
-          monospace && 'font-mono text-[12px] tabular-nums',
+          monospace && 'font-mono text-xs tabular-nums',
           className
         )}
         {...props}

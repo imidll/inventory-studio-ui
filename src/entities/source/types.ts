@@ -147,6 +147,56 @@ export function isCellValueEmpty(value: SourceCellValue): boolean {
   return false;
 }
 
+export function formatSourceCellForEdit(value: SourceCellValue): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
+  if (isIsoDateCellValue(value)) {
+    const dt = extractDateFromCellValue(value);
+    if (!dt) return value.slice(DATE_ISO_PREFIX.length);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    return `${dd}.${mm}.${yyyy}`;
+  }
+  return String(value);
+}
+
+export function parseEditedSourceCellValue(
+  rawInput: string,
+  columnType?: SourceColumnType
+): SourceCellValue {
+  const trimmed = rawInput.trim();
+  if (trimmed.length === 0) return null;
+
+  if (columnType === 'number') {
+    const normalized = trimmed.replace(/\s+/g, '').replace(',', '.');
+    const num = Number(normalized);
+    if (Number.isFinite(num) && /^[-+]?\d+(\.\d+)?$/.test(normalized)) {
+      return num;
+    }
+  }
+
+  if (columnType === 'date') {
+    const ruMatch = trimmed.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+    if (ruMatch) {
+      const [, dd, mm, yyyy] = ruMatch;
+      const dt = new Date(`${yyyy}-${mm}-${dd}T00:00:00.000Z`);
+      if (!Number.isNaN(dt.getTime()) && dt.getUTCMonth() + 1 === Number(mm)) {
+        return `${DATE_ISO_PREFIX}${dt.toISOString()}`;
+      }
+    }
+    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoMatch) {
+      const dt = new Date(`${trimmed}T00:00:00.000Z`);
+      if (!Number.isNaN(dt.getTime())) {
+        return `${DATE_ISO_PREFIX}${dt.toISOString()}`;
+      }
+    }
+  }
+
+  return trimmed;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 Б';
   if (bytes < 1024) return `${bytes} Б`;

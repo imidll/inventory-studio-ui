@@ -4,6 +4,7 @@ import { sourceRepository } from '@/entities/source/repository';
 import {
   createSourceId,
   type OpenSourceTab,
+  type SourceCellValue,
   type SourceDataset,
   type SourceDatasetRow,
   type SourceFile,
@@ -14,12 +15,26 @@ import {
 } from '@/entities/source/types';
 import type { BatchCommitResult } from '@/features/sources/lib/importService';
 import { useProjectsStore } from '@/store/projectsStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+
+type ExplorerInlineAction =
+  | { mode: 'create-folder'; parentId: string | null; requestId: number }
+  | { mode: 'rename-folder'; folderId: string; requestId: number }
+  | { mode: 'rename-file'; fileId: string; requestId: number };
+
+export type BatchTreeNodeRef =
+  | { kind: 'folder'; id: string }
+  | { kind: 'file'; id: string }
+  | { kind: 'dataset'; id: string };
 
 interface ImportDialogState {
   open: boolean;
   targetFolderId: string | null;
   pendingFiles: File[];
 }
+
+let nativeFilePickerHandler: ((targetFolderId: string | null) => void) | null = null;
+let inlineActionSeq = 1;
 
 interface SourcesState {
   activeProjectId: string | null;
@@ -30,6 +45,7 @@ interface SourcesState {
   datasets: SourceDataset[];
   rowsCache: Record<string, SourceDatasetRow[]>;
   loadingDatasetIds: Record<string, boolean>;
+  dirtyDatasetIds: Record<string, boolean>;
   openTabs: OpenSourceTab[];
   activeTabId: string | null;
   expandedFolderIds: Record<string, boolean>;
@@ -38,6 +54,8 @@ interface SourcesState {
   selectedRowNumbers: number[];
   focusedRowNumber: number | null;
   filteredRowNumbers: number[];
+  hiddenColumnIdsByDataset: Record<string, string[]>;
+  isolateIssuesByDataset: Record<string, boolean>;
   searchQuery: string;
   feedbackEntries: SourcesFeedbackEntry[];
   activeImportProgress: {
@@ -46,6 +64,7 @@ interface SourcesState {
     label: string;
   } | null;
   importDialog: ImportDialogState;
+  inlineAction: ExplorerInlineAction | null;
 
   loadForProject: (project: Project) => Promise<void>;
   clearProjectContext: () => void;
@@ -53,14 +72,38 @@ interface SourcesState {
   openDatasetTab: (datasetId: string) => void;
   selectTab: (datasetId: string) => void;
   closeTab: (datasetId: string) => void;
+  closeOtherTabs: (datasetId: string) => void;
   setSelection: (selection: SourcesSelection) => void;
   toggleFolderExpanded: (folderId: string) => void;
   setFolderExpanded: (folderId: string, expanded: boolean) => void;
   toggleFileExpanded: (fileId: string) => void;
+  setFileExpanded: (fileId: string, expanded: boolean) => void;
   setSearchQuery: (query: string) => void;
-  setRowSelection: (rowNumbers: number[], focusedRowNumber: number | null) => void;
+  setSelectedRowNumbers: (rowNumbers: number[]) => void;
+  setFocusedRow: (rowNumber: number | null) => void;
+  setColumnHidden: (datasetId: string, columnId: string, hidden: boolean) => void;
+  setHiddenColumnIds: (datasetId: string, columnIds: string[]) => void;
+  showAllDatasetColumns: (datasetId: string) => void;
+  setDatasetIssuesIsolated: (
+    datasetId: string,
+    isolated: boolean,
+    hiddenColumnIds?: string[]
+  ) => void;
   setFilteredRowNumbers: (rowNumbers: number[]) => void;
   navigateFocusedRow: (direction: 'prev' | 'next') => void;
+  updateDatasetCell: (
+    datasetId: string,
+    rowNumber: number,
+    columnKey: string,
+    value: SourceCellValue
+  ) => void;
+  deleteDatasetRows: (datasetId: string, rowNumbers: number[]) => void;
+  saveDatasetChanges: (datasetId: string) => Promise<void>;
+
+  startInlineCreateFolder: (parentId: string | null) => void;
+  startInlineRenameFolder: (folderId: string) => void;
+  startInlineRenameFile: (fileId: string) => void;
+  clearInlineAction: () => void;
 
   createFolder: (name: string, parentId: string | null) => Promise<SourceFolder | null>;
   renameFolder: (folderId: string, name: string) => Promise<void>;
@@ -69,7 +112,15 @@ interface SourcesState {
   renameFile: (fileId: string, name: string) => Promise<void>;
   moveFile: (fileId: string, targetFolderId: string | null) => Promise<void>;
   deleteFile: (fileId: string) => Promise<void>;
+  deleteDataset: (datasetId: string) => Promise<void>;
+  batchMoveNodes: (
+    nodes: Array<{ kind: 'folder' | 'file'; id: string }>,
+    targetFolderId: string | null
+  ) => Promise<void>;
+  batchDeleteNodes: (nodes: BatchTreeNodeRef[]) => Promise<void>;
 
+  registerNativeFilePicker: (handler: ((targetFolderId: string | null) => void) | null) => void;
+  requestNativeFilePicker: (targetFolderId?: string | null) => void;
   openImportDialog: (targetFolderId?: string | null, initialFiles?: File[]) => void;
   closeImportDialog: () => void;
   clearPendingImportFiles: () => void;
@@ -81,14 +132,28 @@ interface SourcesState {
   clearFeedback: () => void;
 }
 
+let persistUiTimer: ReturnType<typeof setTimeout> | null = null;
+
 function persistUiSnapshot(state: SourcesState): void {
   if (!state.activeProjectId) return;
-  sourceRepository.saveProjectUiState(state.activeProjectId, {
+  const projectId = state.activeProjectId;
+  const payload = {
     openTabs: state.openTabs,
     activeTabId: state.activeTabId,
     expandedFolderIds: state.expandedFolderIds,
     expandedFileIds: state.expandedFileIds,
-  });
+  };
+  if (typeof window === 'undefined') {
+    sourceRepository.saveProjectUiState(projectId, payload);
+    return;
+  }
+  if (persistUiTimer !== null) {
+    window.clearTimeout(persistUiTimer);
+  }
+  persistUiTimer = window.setTimeout(() => {
+    persistUiTimer = null;
+    sourceRepository.saveProjectUiState(projectId, payload);
+  }, 120);
 }
 
 function syncProjectMetrics(
@@ -96,7 +161,10 @@ function syncProjectMetrics(
   files: SourceFile[],
   datasets: SourceDataset[]
 ): void {
-  const readyFilesCount = files.filter((f) => f.status === 'ready').length;
+  const datasetFileIds = new Set(datasets.map((d) => d.fileId));
+  const readyFilesCount = files.filter(
+    (f) => f.status === 'ready' && datasetFileIds.has(f.id)
+  ).length;
   const totalRows = datasets.reduce((sum, ds) => sum + ds.rowCount, 0);
   useProjectsStore.getState().updateSourceMetrics(projectId, readyFilesCount, totalRows);
 }
@@ -110,6 +178,7 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   datasets: [],
   rowsCache: {},
   loadingDatasetIds: {},
+  dirtyDatasetIds: {},
   openTabs: [],
   activeTabId: null,
   expandedFolderIds: {},
@@ -118,6 +187,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   selectedRowNumbers: [],
   focusedRowNumber: null,
   filteredRowNumbers: [],
+  hiddenColumnIdsByDataset: {},
+  isolateIssuesByDataset: {},
   searchQuery: '',
   feedbackEntries: [],
   activeImportProgress: null,
@@ -126,6 +197,7 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     targetFolderId: null,
     pendingFiles: [],
   },
+  inlineAction: null,
 
   loadForProject: async (project) => {
     set({
@@ -137,6 +209,7 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       datasets: [],
       rowsCache: {},
       loadingDatasetIds: {},
+      dirtyDatasetIds: {},
       openTabs: [],
       activeTabId: null,
       expandedFolderIds: {},
@@ -145,9 +218,12 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       selectedRowNumbers: [],
       focusedRowNumber: null,
       filteredRowNumbers: [],
+      hiddenColumnIdsByDataset: {},
+      isolateIssuesByDataset: {},
       searchQuery: '',
       activeImportProgress: null,
       importDialog: { open: false, targetFolderId: null, pendingFiles: [] },
+      inlineAction: null,
     });
 
     try {
@@ -191,6 +267,35 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       if (activeTabId && snapshot.datasets.some((ds) => ds.id === activeTabId)) {
         await get().loadDatasetRows(activeTabId);
       }
+
+      const remainingDatasets = snapshot.datasets.filter((ds) => ds.id !== activeTabId);
+      if (remainingDatasets.length > 0) {
+        void Promise.all(
+          remainingDatasets.map(async (ds) => {
+            try {
+              const rows = await sourceRepository.getDatasetRows(ds.id);
+              return [ds.id, rows] as const;
+            } catch {
+              return null;
+            }
+          })
+        ).then((entries) => {
+          if (get().activeProjectId !== project.id) return;
+          set((prev) => {
+            const nextCache = { ...prev.rowsCache };
+            let changed = false;
+            for (const entry of entries) {
+              if (!entry) continue;
+              const [id, rows] = entry;
+              if (!nextCache[id]) {
+                nextCache[id] = rows;
+                changed = true;
+              }
+            }
+            return changed ? { rowsCache: nextCache } : prev;
+          });
+        });
+      }
     } catch (err) {
       if (get().activeProjectId !== project.id) return;
       const msg =
@@ -212,6 +317,7 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       datasets: [],
       rowsCache: {},
       loadingDatasetIds: {},
+      dirtyDatasetIds: {},
       openTabs: [],
       activeTabId: null,
       expandedFolderIds: {},
@@ -220,9 +326,12 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       selectedRowNumbers: [],
       focusedRowNumber: null,
       filteredRowNumbers: [],
+      hiddenColumnIdsByDataset: {},
+      isolateIssuesByDataset: {},
       searchQuery: '',
       activeImportProgress: null,
       importDialog: { open: false, targetFolderId: null, pendingFiles: [] },
+      inlineAction: null,
     });
   },
 
@@ -264,10 +373,13 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     const file = state.files.find((f) => f.id === dataset.fileId);
 
     const existing = state.openTabs.some((t) => t.datasetId === datasetId);
+    const preservedTabs = state.openTabs.filter(
+      (t) => Boolean(state.dirtyDatasetIds[t.datasetId]) || t.datasetId === datasetId
+    );
     const nextTabs: OpenSourceTab[] = existing
-      ? state.openTabs
+      ? preservedTabs
       : [
-          ...state.openTabs,
+          ...preservedTabs,
           {
             datasetId: dataset.id,
             projectId: dataset.projectId,
@@ -284,7 +396,10 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       selectedRowNumbers: [],
       focusedRowNumber: null,
       filteredRowNumbers: [],
-      expandedFileIds: file ? { ...prev.expandedFileIds, [file.id]: true } : prev.expandedFileIds,
+      expandedFileIds:
+        file && file.extension !== 'csv'
+          ? { ...prev.expandedFileIds, [file.id]: true }
+          : prev.expandedFileIds,
     }));
 
     persistUiSnapshot(get());
@@ -325,10 +440,20 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
           ? { type: 'none' }
           : state.selection;
 
+    const wasDirty = Boolean(state.dirtyDatasetIds[datasetId]);
+    const nextDirty = { ...state.dirtyDatasetIds };
+    delete nextDirty[datasetId];
+    const nextCache = { ...state.rowsCache };
+    if (wasDirty) {
+      delete nextCache[datasetId];
+    }
+
     set({
       openTabs: nextTabs,
       activeTabId: nextActiveTabId,
       selection: nextSelection,
+      dirtyDatasetIds: nextDirty,
+      rowsCache: nextCache,
       selectedRowNumbers: [],
       focusedRowNumber: null,
       filteredRowNumbers: [],
@@ -338,6 +463,25 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     if (nextActiveTabId && state.datasets.some((d) => d.id === nextActiveTabId)) {
       void get().loadDatasetRows(nextActiveTabId);
     }
+  },
+
+  closeOtherTabs: (datasetId) => {
+    const state = get();
+    const keepIds = new Set<string>([datasetId]);
+    for (const tab of state.openTabs) {
+      if (state.dirtyDatasetIds[tab.datasetId]) {
+        keepIds.add(tab.datasetId);
+      }
+    }
+    const nextTabs = state.openTabs.filter((t) => keepIds.has(t.datasetId));
+    set({
+      openTabs: nextTabs,
+      activeTabId: datasetId,
+      selection: state.datasets.some((d) => d.id === datasetId)
+        ? { type: 'dataset', datasetId }
+        : state.selection,
+    });
+    persistUiSnapshot(get());
   },
 
   setSelection: (selection) => {
@@ -374,14 +518,115 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     persistUiSnapshot(get());
   },
 
+  setFileExpanded: (fileId, expanded) => {
+    set((prev) => ({
+      expandedFileIds: {
+        ...prev.expandedFileIds,
+        [fileId]: expanded,
+      },
+    }));
+    persistUiSnapshot(get());
+  },
+
   setSearchQuery: (query) => {
     set({ searchQuery: query });
   },
 
-  setRowSelection: (rowNumbers, focusedRowNumber) => {
-    set({
-      selectedRowNumbers: rowNumbers,
-      focusedRowNumber,
+  setSelectedRowNumbers: (rowNumbers) => {
+    set({ selectedRowNumbers: rowNumbers });
+  },
+
+  setFocusedRow: (rowNumber) => {
+    set({ focusedRowNumber: rowNumber });
+    if (rowNumber !== null) {
+      useWorkspaceStore.getState().setInspectorVisible(true, false);
+    }
+  },
+
+  setColumnHidden: (datasetId, columnId, hidden) => {
+    set((prev) => {
+      const dataset = prev.datasets.find((d) => d.id === datasetId);
+      if (hidden && dataset?.keyColumnId === columnId) {
+        return prev;
+      }
+      const current = new Set(prev.hiddenColumnIdsByDataset[datasetId] ?? []);
+      if (hidden) current.add(columnId);
+      else current.delete(columnId);
+      if (dataset?.keyColumnId) {
+        current.delete(dataset.keyColumnId);
+      }
+      const nextHidden = Array.from(current);
+      const nextMap = { ...prev.hiddenColumnIdsByDataset };
+      if (nextHidden.length === 0) {
+        delete nextMap[datasetId];
+      } else {
+        nextMap[datasetId] = nextHidden;
+      }
+      return { hiddenColumnIdsByDataset: nextMap };
+    });
+  },
+
+  setHiddenColumnIds: (datasetId, columnIds) => {
+    set((prev) => {
+      const dataset = prev.datasets.find((d) => d.id === datasetId);
+      const keyColId = dataset?.keyColumnId ?? null;
+      const validColIds = dataset ? new Set(dataset.columns.map((c) => c.id)) : null;
+      const unique = Array.from(
+        new Set(
+          columnIds.filter((id) => id !== keyColId && (!validColIds || validColIds.has(id)))
+        )
+      );
+      const nextMap = { ...prev.hiddenColumnIdsByDataset };
+      if (unique.length === 0) {
+        delete nextMap[datasetId];
+      } else {
+        nextMap[datasetId] = unique;
+      }
+      return { hiddenColumnIdsByDataset: nextMap };
+    });
+  },
+
+  showAllDatasetColumns: (datasetId) => {
+    set((prev) => {
+      if (!(datasetId in prev.hiddenColumnIdsByDataset)) return prev;
+      const nextMap = { ...prev.hiddenColumnIdsByDataset };
+      delete nextMap[datasetId];
+      return { hiddenColumnIdsByDataset: nextMap };
+    });
+  },
+
+  setDatasetIssuesIsolated: (datasetId, isolated, hiddenColumnIds = []) => {
+    set((prev) => {
+      const dataset = prev.datasets.find((d) => d.id === datasetId);
+      const keyColId = dataset?.keyColumnId ?? null;
+      const validColIds = dataset ? new Set(dataset.columns.map((c) => c.id)) : null;
+
+      const nextIsolated = { ...prev.isolateIssuesByDataset };
+      const nextHiddenCols = { ...prev.hiddenColumnIdsByDataset };
+
+      if (isolated) {
+        nextIsolated[datasetId] = true;
+        const unique = Array.from(
+          new Set(
+            hiddenColumnIds.filter(
+              (id) => id !== keyColId && (!validColIds || validColIds.has(id))
+            )
+          )
+        );
+        if (unique.length === 0) {
+          delete nextHiddenCols[datasetId];
+        } else {
+          nextHiddenCols[datasetId] = unique;
+        }
+      } else {
+        delete nextIsolated[datasetId];
+        delete nextHiddenCols[datasetId];
+      }
+
+      return {
+        isolateIssuesByDataset: nextIsolated,
+        hiddenColumnIdsByDataset: nextHiddenCols,
+      };
     });
   },
 
@@ -415,8 +660,110 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     if (nextRowNumber === undefined) return;
     set({
       focusedRowNumber: nextRowNumber,
-      selectedRowNumbers: [nextRowNumber],
     });
+    useWorkspaceStore.getState().setInspectorVisible(true, false);
+  },
+
+  updateDatasetCell: (datasetId, rowNumber, columnKey, value) => {
+    const currentRows = get().rowsCache[datasetId];
+    if (!currentRows) return;
+    let changed = false;
+    const nextRows = currentRows.map((row) => {
+      if (row.rowNumber !== rowNumber) return row;
+      const prevVal = row.cells[columnKey] ?? null;
+      if (prevVal === value) return row;
+      changed = true;
+      return {
+        ...row,
+        cells: {
+          ...row.cells,
+          [columnKey]: value,
+        },
+      };
+    });
+    if (!changed) return;
+    set((prev) => ({
+      rowsCache: { ...prev.rowsCache, [datasetId]: nextRows },
+      dirtyDatasetIds: { ...prev.dirtyDatasetIds, [datasetId]: true },
+    }));
+  },
+
+  deleteDatasetRows: (datasetId, rowNumbers) => {
+    const currentRows = get().rowsCache[datasetId];
+    if (!currentRows || rowNumbers.length === 0) return;
+    const removeSet = new Set(rowNumbers);
+    const nextRows = currentRows.filter((row) => !removeSet.has(row.rowNumber));
+    if (nextRows.length === currentRows.length) return;
+
+    set((prev) => ({
+      rowsCache: { ...prev.rowsCache, [datasetId]: nextRows },
+      dirtyDatasetIds: { ...prev.dirtyDatasetIds, [datasetId]: true },
+      selectedRowNumbers: prev.selectedRowNumbers.filter((n) => !removeSet.has(n)),
+      focusedRowNumber:
+        prev.focusedRowNumber !== null && removeSet.has(prev.focusedRowNumber)
+          ? null
+          : prev.focusedRowNumber,
+    }));
+  },
+
+  saveDatasetChanges: async (datasetId) => {
+    const state = get();
+    const dataset = state.datasets.find((d) => d.id === datasetId);
+    const rows = state.rowsCache[datasetId];
+    if (!dataset || !rows || !state.dirtyDatasetIds[datasetId]) return;
+
+    const updatedDataset: SourceDataset = {
+      ...dataset,
+      rowCount: rows.length,
+    };
+
+    try {
+      await sourceRepository.saveDatasetEdits(updatedDataset, rows);
+      set((prev) => {
+        const nextDirty = { ...prev.dirtyDatasetIds };
+        delete nextDirty[datasetId];
+        return {
+          datasets: prev.datasets.map((d) => (d.id === datasetId ? updatedDataset : d)),
+          dirtyDatasetIds: nextDirty,
+        };
+      });
+      const after = get();
+      if (after.activeProjectId) {
+        syncProjectMetrics(after.activeProjectId, after.files, after.datasets);
+      }
+      get().pushFeedback('success', `Изменения в «${updatedDataset.name}» сохранены`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка сохранения изменений в IndexedDB.';
+      get().pushFeedback('error', 'Не удалось сохранить изменения', msg);
+    }
+  },
+
+  startInlineCreateFolder: (parentId) => {
+    const requestId = inlineActionSeq++;
+    set((prev) => ({
+      expandedFolderIds: parentId
+        ? { ...prev.expandedFolderIds, [parentId]: true }
+        : prev.expandedFolderIds,
+      inlineAction: { mode: 'create-folder', parentId, requestId },
+    }));
+  },
+
+  startInlineRenameFolder: (folderId) => {
+    const requestId = inlineActionSeq++;
+    set({
+      inlineAction: { mode: 'rename-folder', folderId, requestId },
+    });
+  },
+
+  startInlineRenameFile: (fileId) => {
+    const requestId = inlineActionSeq++;
+    set({
+      inlineAction: { mode: 'rename-file', fileId, requestId },
+    });
+  },
+
+  clearInlineAction: () => {
+    set({ inlineAction: null });
   },
 
   createFolder: async (name, parentId) => {
@@ -518,8 +865,12 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
         const nextFiles = prev.files.filter((f) => !deletedFileSet.has(f.id));
         const nextDatasets = prev.datasets.filter((d) => !deletedDatasetSet.has(d.id));
         const nextCache = { ...prev.rowsCache };
+        const nextHiddenCols = { ...prev.hiddenColumnIdsByDataset };
+        const nextIsolated = { ...prev.isolateIssuesByDataset };
         for (const dsId of result.deletedDatasetIds) {
           delete nextCache[dsId];
+          delete nextHiddenCols[dsId];
+          delete nextIsolated[dsId];
         }
 
         // Keep open tabs if active/visible so user sees explicit "source deleted" state with close button,
@@ -538,6 +889,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
           files: nextFiles,
           datasets: nextDatasets,
           rowsCache: nextCache,
+          hiddenColumnIdsByDataset: nextHiddenCols,
+          isolateIssuesByDataset: nextIsolated,
           selection: nextSelection,
           selectedRowNumbers:
             prev.activeTabId && deletedDatasetSet.has(prev.activeTabId)
@@ -623,8 +976,12 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
         const nextFiles = prev.files.filter((f) => f.id !== fileId);
         const nextDatasets = prev.datasets.filter((d) => !deletedSet.has(d.id));
         const nextCache = { ...prev.rowsCache };
+        const nextHiddenCols = { ...prev.hiddenColumnIdsByDataset };
+        const nextIsolated = { ...prev.isolateIssuesByDataset };
         for (const dsId of deletedDatasetIds) {
           delete nextCache[dsId];
+          delete nextHiddenCols[dsId];
+          delete nextIsolated[dsId];
         }
 
         let nextSelection = prev.selection;
@@ -639,6 +996,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
           files: nextFiles,
           datasets: nextDatasets,
           rowsCache: nextCache,
+          hiddenColumnIdsByDataset: nextHiddenCols,
+          isolateIssuesByDataset: nextIsolated,
           selection: nextSelection,
           selectedRowNumbers:
             prev.activeTabId && deletedSet.has(prev.activeTabId) ? [] : prev.selectedRowNumbers,
@@ -662,7 +1021,135 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     }
   },
 
+  deleteDataset: async (datasetId) => {
+    const target = get().datasets.find((d) => d.id === datasetId);
+    if (!target) return;
+
+    try {
+      const res = await sourceRepository.deleteDataset(datasetId);
+      if (!res.deleted) return;
+
+      set((prev) => {
+        const nextDatasets = prev.datasets.filter((d) => d.id !== datasetId);
+        const nextFiles = prev.files.map((f) =>
+          f.id === res.fileId
+            ? { ...f, sheetIds: f.sheetIds.filter((id) => id !== datasetId) }
+            : f
+        );
+        const nextCache = { ...prev.rowsCache };
+        delete nextCache[datasetId];
+        const nextHiddenCols = { ...prev.hiddenColumnIdsByDataset };
+        delete nextHiddenCols[datasetId];
+        const nextIsolated = { ...prev.isolateIssuesByDataset };
+        delete nextIsolated[datasetId];
+
+        const nextSelection =
+          prev.selection.type === 'dataset' && prev.selection.datasetId === datasetId
+            ? { type: 'none' as const }
+            : prev.selection;
+
+        return {
+          files: nextFiles,
+          datasets: nextDatasets,
+          rowsCache: nextCache,
+          hiddenColumnIdsByDataset: nextHiddenCols,
+          isolateIssuesByDataset: nextIsolated,
+          selection: nextSelection,
+          selectedRowNumbers: prev.activeTabId === datasetId ? [] : prev.selectedRowNumbers,
+          focusedRowNumber: prev.activeTabId === datasetId ? null : prev.focusedRowNumber,
+        };
+      });
+
+      const after = get();
+      if (after.activeProjectId) {
+        syncProjectMetrics(after.activeProjectId, after.files, after.datasets);
+      }
+      get().pushFeedback(
+        'info',
+        `Лист «${target.name}» исключён из проекта`,
+        'Исходный файл на вашем устройстве не затронут.'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка исключения листа.';
+      get().pushFeedback('error', 'Не удалось исключить лист', msg);
+    }
+  },
+
+  batchMoveNodes: async (nodes, targetFolderId) => {
+    const state = get();
+    const folderIdsToMove = new Set(
+      nodes.filter((n) => n.kind === 'folder').map((n) => n.id)
+    );
+
+    // Filter out folders whose ancestor is also being moved, and avoid cyclic moves
+    const parentById = new Map(state.folders.map((f) => [f.id, f.parentId]));
+    const isDescendantOrSelf = (candidateId: string, ancestorId: string): boolean => {
+      let cur: string | null = candidateId;
+      while (cur) {
+        if (cur === ancestorId) return true;
+        cur = parentById.get(cur) ?? null;
+      }
+      return false;
+    };
+
+    for (const node of nodes) {
+      if (node.kind === 'folder') {
+        if (targetFolderId && isDescendantOrSelf(targetFolderId, node.id)) continue;
+        if (node.id === targetFolderId) continue;
+        // Skip if an ancestor folder is already moved
+        const parent = parentById.get(node.id);
+        if (parent && folderIdsToMove.has(parent)) continue;
+        await get().moveFolder(node.id, targetFolderId);
+      } else if (node.kind === 'file') {
+        const file = state.files.find((f) => f.id === node.id);
+        if (!file) continue;
+        if (file.folderId && Array.from(folderIdsToMove).some((fid) => isDescendantOrSelf(file.folderId!, fid))) {
+          continue;
+        }
+        if (file.folderId === targetFolderId) continue;
+        await get().moveFile(node.id, targetFolderId);
+      }
+    }
+  },
+
+  batchDeleteNodes: async (nodes) => {
+    const folderIds = nodes.filter((n) => n.kind === 'folder').map((n) => n.id);
+    for (const folderId of folderIds) {
+      if (get().folders.some((f) => f.id === folderId)) {
+        await get().deleteFolder(folderId);
+      }
+    }
+    const fileIds = nodes.filter((n) => n.kind === 'file').map((n) => n.id);
+    for (const fileId of fileIds) {
+      if (get().files.some((f) => f.id === fileId)) {
+        await get().deleteFile(fileId);
+      }
+    }
+    const datasetIds = nodes.filter((n) => n.kind === 'dataset').map((n) => n.id);
+    for (const datasetId of datasetIds) {
+      if (get().datasets.some((d) => d.id === datasetId)) {
+        await get().deleteDataset(datasetId);
+      }
+    }
+  },
+
+  registerNativeFilePicker: (handler) => {
+    nativeFilePickerHandler = handler;
+  },
+
+  requestNativeFilePicker: (targetFolderId = null) => {
+    if (nativeFilePickerHandler) {
+      nativeFilePickerHandler(targetFolderId);
+    }
+  },
+
   openImportDialog: (targetFolderId = null, initialFiles = []) => {
+    if (initialFiles.length === 0) {
+      if (nativeFilePickerHandler) {
+        nativeFilePickerHandler(targetFolderId);
+      }
+      return;
+    }
     set({
       importDialog: {
         open: true,

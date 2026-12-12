@@ -27,7 +27,7 @@ export function ActivityBar({
   return (
     <aside
       aria-label="Разделы рабочего пространства"
-      className="flex w-[56px] shrink-0 flex-col items-center gap-1.5 bg-app py-2"
+      className="flex w-[3.5rem] shrink-0 flex-col items-center gap-1.5 bg-app py-2"
     >
       {SECTIONS.map((section) => {
         const Icon = section.icon;
@@ -39,7 +39,7 @@ export function ActivityBar({
             {isSidebarOpenForSection && (
               <span
                 aria-hidden="true"
-                className="absolute top-2 bottom-2 left-1 w-[3px] rounded-full bg-accent"
+                className="absolute top-2 bottom-2 left-1 w-[0.1875rem] rounded-full bg-accent"
               />
             )}
             <IconButton
@@ -55,7 +55,7 @@ export function ActivityBar({
               aria-pressed={isSidebarOpenForSection}
               onClick={() => onSelectSection(section.id)}
               className={cn(
-                'rounded-[10px] border',
+                'rounded-[var(--radius-lg)] border',
                 isCurrentSection
                   ? 'border-border-default bg-surface text-text-bright hover:border-border-default hover:bg-surface/75 hover:text-text-bright'
                   : 'border-transparent bg-transparent text-text-muted hover:border-transparent hover:bg-panel hover:text-text-primary'

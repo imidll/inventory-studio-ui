@@ -14,7 +14,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
         autoComplete={autoComplete}
         aria-invalid={invalid || undefined}
         className={cn(
-          'h-[76px] w-full resize-none overflow-hidden rounded-[var(--radius-sm)] border bg-panel px-2.5 py-2 text-[13px] leading-[18px] text-text-primary placeholder:text-text-muted outline-none',
+          'h-[4.75rem] w-full resize-none overflow-hidden rounded-[var(--radius-sm)] border bg-panel px-2.5 py-2 text-[0.8125rem] leading-[1.125rem] text-text-primary placeholder:text-text-muted outline-none',
           'transition-[border-color,background-color] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
           'disabled:cursor-not-allowed disabled:bg-surface disabled:opacity-55',
           invalid

@@ -230,6 +230,18 @@ export const sourceRepository = {
     return record?.rows ?? [];
   },
 
+  async saveDatasetEdits(dataset: SourceDataset, rows: SourceDatasetRow[]): Promise<void> {
+    const db = await openSourcesDb();
+    const tx = db.transaction([STORE_DATASETS, STORE_DATASET_ROWS], 'readwrite');
+    tx.objectStore(STORE_DATASETS).put(dataset);
+    tx.objectStore(STORE_DATASET_ROWS).put({
+      datasetId: dataset.id,
+      projectId: dataset.projectId,
+      rows,
+    } satisfies StoredDatasetRowsRecord);
+    await transactionDone(tx);
+  },
+
   async saveImportedSources(input: SaveImportedSourcesInput): Promise<void> {
     const db = await openSourcesDb();
     const tx = db.transaction(
@@ -372,6 +384,38 @@ export const sourceRepository = {
 
     await transactionDone(tx);
     return deletedDatasetIds;
+  },
+
+  async deleteDataset(datasetId: string): Promise<{ deleted: boolean; fileId: string | null }> {
+    const db = await openSourcesDb();
+    const tx = db.transaction([STORE_FILES, STORE_DATASETS, STORE_DATASET_ROWS], 'readwrite');
+    const filesStore = tx.objectStore(STORE_FILES);
+    const datasetsStore = tx.objectStore(STORE_DATASETS);
+    const rowsStore = tx.objectStore(STORE_DATASET_ROWS);
+
+    const dataset = (await requestToPromise(datasetsStore.get(datasetId))) as
+      | SourceDataset
+      | undefined;
+    if (!dataset) {
+      await transactionDone(tx);
+      return { deleted: false, fileId: null };
+    }
+
+    const parentFile = (await requestToPromise(filesStore.get(dataset.fileId))) as
+      | SourceFile
+      | undefined;
+    if (parentFile) {
+      filesStore.put({
+        ...parentFile,
+        sheetIds: parentFile.sheetIds.filter((id) => id !== datasetId),
+      });
+    }
+
+    datasetsStore.delete(datasetId);
+    rowsStore.delete(datasetId);
+
+    await transactionDone(tx);
+    return { deleted: true, fileId: dataset.fileId };
   },
 
   async deleteFolder(folderId: string): Promise<DeleteFolderResult> {

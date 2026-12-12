@@ -47,7 +47,7 @@ export function WindowControls({
         variant="ghost"
         label="Свернуть окно (доступно в desktop-версии)"
         tooltipSide="bottom"
-        className="rounded-[7px] text-text-secondary hover:text-text-bright"
+        className="rounded-[0.4375rem] text-text-secondary hover:text-text-bright"
         icon={<Minus className="h-4 w-4" />}
       />
 
@@ -57,7 +57,7 @@ export function WindowControls({
         label={isFullscreen ? 'Выйти из полноэкранного режима' : 'Развернуть окно'}
         tooltipSide="bottom"
         onClick={handleToggleMaximize}
-        className="rounded-[7px] text-text-secondary hover:text-text-bright"
+        className="rounded-[0.4375rem] text-text-secondary hover:text-text-bright"
         icon={<Square className="h-3.5 w-3.5" />}
       />
 
@@ -67,7 +67,7 @@ export function WindowControls({
         label={closeLabel}
         tooltipSide="bottom"
         onClick={onCloseAction}
-        className="rounded-[7px] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
+        className="rounded-[0.4375rem] text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-text)]"
         icon={<X className="h-4 w-4" />}
       />
     </div>

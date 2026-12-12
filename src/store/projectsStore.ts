@@ -7,6 +7,7 @@ import {
   type Project,
   type UpdateProjectInput,
 } from '@/entities/project/types';
+import { reportRepository } from '@/entities/report/repository';
 import { sourceRepository } from '@/entities/source/repository';
 
 interface ProjectsState {
@@ -160,6 +161,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
       storageMessage: saveResult.ok ? null : saveResult.errorMessage,
     });
     void sourceRepository.deleteProjectData(id);
+    void reportRepository.deleteProjectData(id);
   },
 
   resetCorruptedStorage: () => {

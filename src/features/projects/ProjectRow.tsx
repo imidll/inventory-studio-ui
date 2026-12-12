@@ -52,7 +52,7 @@ export function ProjectRow({
         }
       }}
       className={cn(
-        'focus-ring group flex h-[64px] items-center justify-between gap-4 rounded-[var(--radius-md)] border border-border-subtle bg-panel px-4 text-left shadow-[var(--shadow-sm)] outline-none',
+        'focus-ring group flex h-[4rem] items-center justify-between gap-4 rounded-[var(--radius-md)] border border-border-subtle bg-panel px-4 text-left shadow-[var(--shadow-sm)] outline-none',
         'cursor-pointer transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
         'hover:border-border-default hover:bg-panel-subtle'
       )}
@@ -61,7 +61,7 @@ export function ProjectRow({
         <span
           className={cn(
             'shrink-0 font-mono tabular-nums text-text-muted',
-            showDate ? 'w-24 text-[11px]' : 'w-11 text-xs'
+            showDate ? 'w-24 text-[0.6875rem]' : 'w-11 text-xs'
           )}
         >
           {showDate ? formatProjectRowShortDate(dateIso) : formatProjectRowTime(dateIso)}
@@ -69,16 +69,16 @@ export function ProjectRow({
 
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex h-5 min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-medium leading-5 text-text-primary group-hover:text-text-bright">
+            <span className="truncate text-[0.8125rem] leading-5 text-text-primary">
               {project.name}
             </span>
             {project.isArchived && (
-              <span className="shrink-0 rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+              <span className="shrink-0 rounded-[var(--radius-xs)] border border-border-subtle bg-surface px-1.5 py-px text-[0.625rem] text-text-muted">
                 Архив
               </span>
             )}
             {project.isDemo && (
-              <span className="shrink-0 rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+              <span className="shrink-0 rounded-[var(--radius-xs)] border border-border-subtle bg-surface px-1.5 py-px text-[0.625rem] text-text-muted">
                 Демо
               </span>
             )}
@@ -95,30 +95,30 @@ export function ProjectRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-5">
-        <div className="hidden lg:grid lg:w-[320px] lg:grid-cols-4 lg:gap-3">
+        <div className="hidden lg:grid lg:w-[20rem] lg:grid-cols-4 lg:gap-3">
           <div className="min-w-0">
-            <div className="truncate text-[10px] leading-3.5 text-text-muted">Источники</div>
-            <div className="text-xs font-semibold leading-4 tabular-nums text-text-primary">
+            <div className="truncate text-[0.625rem] leading-3.5 text-text-muted">Источники</div>
+            <div className="text-xs leading-4 tabular-nums text-text-primary">
               {formatMetricCount(metrics.sourcesCount)}
             </div>
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[10px] leading-3.5 text-text-muted">Строки</div>
-            <div className="text-xs font-semibold leading-4 tabular-nums text-text-primary">
+            <div className="truncate text-[0.625rem] leading-3.5 text-text-muted">Строки</div>
+            <div className="text-xs leading-4 tabular-nums text-text-primary">
               {formatMetricCount(metrics.rowsCount)}
             </div>
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[10px] leading-3.5 text-text-muted">Замечания</div>
-            <div className={cn('text-xs font-semibold leading-4 tabular-nums', remarksColorClass)}>
+            <div className="truncate text-[0.625rem] leading-3.5 text-text-muted">Замечания</div>
+            <div className={cn('text-xs leading-4 tabular-nums', remarksColorClass)}>
               {formatMetricCount(metrics.remarksCount)}
             </div>
           </div>
           <div className="min-w-0 text-right">
-            <div className="truncate text-[10px] leading-3.5 text-text-muted">Проверка</div>
+            <div className="truncate text-[0.625rem] leading-3.5 text-text-muted">Проверка</div>
             <div
               className={cn(
-                'text-[11px] font-medium leading-4 tabular-nums',
+                'text-[0.6875rem] leading-4 tabular-nums',
                 metrics.lastAuditAt ? 'text-text-primary' : 'text-text-muted'
               )}
             >
@@ -128,7 +128,7 @@ export function ProjectRow({
         </div>
 
         <div
-          className="flex w-[60px] items-center justify-end gap-1"
+          className="flex w-[3.75rem] items-center justify-end gap-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >

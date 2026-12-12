@@ -65,11 +65,11 @@ function ProjectFormBody({
         <div className="flex items-center justify-between">
           <label
             htmlFor="project-name-input"
-            className="block text-xs font-medium text-text-secondary"
+            className="block text-xs text-text-secondary"
           >
             Название <span className="text-[var(--status-danger-text)]">*</span>
           </label>
-          <span className="font-mono text-[11px] tabular-nums text-text-muted">
+          <span className="font-mono text-[0.6875rem] tabular-nums text-text-muted">
             {name.length}/{MAX_NAME_LENGTH}
           </span>
         </div>
@@ -99,11 +99,11 @@ function ProjectFormBody({
         <div className="flex items-center justify-between">
           <label
             htmlFor="project-description-input"
-            className="block text-xs font-medium text-text-secondary"
+            className="block text-xs text-text-secondary"
           >
             Описание
           </label>
-          <span className="font-mono text-[11px] tabular-nums text-text-muted">
+          <span className="font-mono text-[0.6875rem] tabular-nums text-text-muted">
             {description.length}/{MAX_DESCRIPTION_LENGTH}
           </span>
         </div>

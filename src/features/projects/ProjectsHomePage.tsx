@@ -200,17 +200,17 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1160px] space-y-5 px-6 py-6">
+        <div className="mx-auto max-w-[72.5rem] space-y-5 px-6 py-6">
           <section className="flex flex-col justify-between gap-4 rounded-[var(--radius-lg)] border border-border-subtle bg-panel px-5 py-4 shadow-[var(--shadow-sm)] sm:flex-row sm:items-center">
             <div className="flex items-center gap-3.5 min-w-0">
               <span
                 aria-hidden="true"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-secondary"
               >
-                <FolderKanban className="h-[18px] w-[18px]" />
+                <FolderKanban className="h-[1.125rem] w-[1.125rem]" />
               </span>
               <div className="min-w-0 space-y-0.5">
-                <h1 className="text-base font-semibold tracking-tight text-text-bright">
+                <h1 className="text-base tracking-tight text-text-primary">
                   Проекты Inventory Studio
                 </h1>
                 <p className="truncate text-xs text-text-secondary">
@@ -275,7 +275,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                     projectsViewMode !== 'rows' &&
                       'text-text-muted hover:bg-panel/70 hover:text-text-primary'
                   )}
-                  icon={<List className="h-[18px] w-[18px]" />}
+                  icon={<List className="h-[1.125rem] w-[1.125rem]" />}
                 />
                 <IconButton
                   size="lg"
@@ -289,7 +289,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                     projectsViewMode !== 'cards' &&
                       'text-text-muted hover:bg-panel/70 hover:text-text-primary'
                   )}
-                  icon={<LayoutGrid className="h-[18px] w-[18px]" />}
+                  icon={<LayoutGrid className="h-[1.125rem] w-[1.125rem]" />}
                 />
 
                 <Divider orientation="vertical" className="mx-1" />
@@ -305,13 +305,13 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                     'rounded-[var(--radius-sm)]',
                     !showArchived && 'text-text-muted hover:bg-panel/70 hover:text-text-primary'
                   )}
-                  icon={<Archive className="h-[18px] w-[18px]" />}
+                  icon={<Archive className="h-[1.125rem] w-[1.125rem]" />}
                 />
               </div>
             </div>
 
             {parsed.warnings.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[11px] text-[var(--status-warning-text)]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[0.6875rem] text-[var(--status-warning-text)]">
                 {parsed.warnings.map((warning) => (
                   <span key={warning}>{warning}</span>
                 ))}
@@ -321,9 +321,9 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
 
           <section aria-label="Список проектов" className="space-y-2.5">
             {(projectsViewMode === 'cards' || filteredProjects.length === 0) && (
-              <div className="flex h-7 items-center justify-between px-2.5 text-[13px] text-text-secondary">
-                <span className="font-medium">{showArchived ? 'Архивы' : 'Проекты'}</span>
-                <span className="font-mono text-[11px] tabular-nums text-text-muted">
+              <div className="flex h-7 items-center justify-between px-2.5 text-[0.8125rem] text-text-secondary">
+                <span className="text-text-primary">{showArchived ? 'Архивы' : 'Проекты'}</span>
+                <span className="font-mono text-[0.6875rem] tabular-nums text-text-muted">
                   {formatProjectsHeaderCount(filteredProjects.length, scopeTotalCount, hasQuery)}
                 </span>
               </div>
@@ -336,7 +336,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                 ) : (
                   <FolderPlus className="h-6 w-6 text-text-muted" />
                 )}
-                <p className="mt-3 text-[13px] font-medium text-text-primary">
+                <p className="mt-3 text-[0.8125rem] text-text-primary">
                   {hasQuery
                     ? 'По этому запросу проекты не найдены'
                     : showArchived
@@ -384,9 +384,9 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
               </div>
             ) : parsed.sortBy === 'name' ? (
               <div className="space-y-2.5">
-                <div className="flex h-7 items-center justify-between px-2.5 text-[13px] text-text-secondary">
-                  <span className="font-medium">{showArchived ? 'Архивы' : 'Проекты'}</span>
-                  <span className="font-mono text-[11px] tabular-nums text-text-muted">
+                <div className="flex h-7 items-center justify-between px-2.5 text-[0.8125rem] text-text-secondary">
+                  <span className="text-text-primary">{showArchived ? 'Архивы' : 'Проекты'}</span>
+                  <span className="font-mono text-[0.6875rem] tabular-nums text-text-muted">
                     {formatProjectsHeaderCount(filteredProjects.length, scopeTotalCount, hasQuery)}
                   </span>
                 </div>
@@ -420,7 +420,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                         className="focus-ring flex h-7 w-full cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-sm)] px-2.5 text-left transition-colors hover:bg-panel-subtle/70"
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-[13px] font-medium text-text-secondary">
+                          <span className="truncate text-[0.8125rem] text-text-primary">
                             {group.dateLabel}
                           </span>
                           {group.weekdayLabel && (
@@ -429,7 +429,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
                         </span>
 
                         <span className="flex shrink-0 items-center gap-2 text-text-muted">
-                          <span className="font-mono text-[11px] tabular-nums">
+                          <span className="font-mono text-[0.6875rem] tabular-nums">
                             {formatRussianProjectsCount(group.items.length)}
                           </span>
                           {isExpanded ? (
@@ -476,7 +476,7 @@ export function ProjectsHomePage({ onOpenFoundation }: ProjectsHomePageProps) {
             )}
           </section>
 
-          <footer className="flex items-center justify-between pt-2 text-[11px] text-text-muted">
+          <footer className="flex items-center justify-between pt-2 text-[0.6875rem] text-text-muted">
             <span>Проекты сохраняются локально в текущем браузере.</span>
             {onOpenFoundation && (
               <button

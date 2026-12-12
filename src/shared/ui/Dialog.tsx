@@ -19,9 +19,11 @@ interface DialogProps {
   icon?: ReactNode;
   title: string;
   description?: string;
+  hideHeader?: boolean;
   size?: DialogSize;
   popupClassName?: string;
   bodyClassName?: string;
+  footerClassName?: string;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -33,9 +35,11 @@ export function Dialog({
   icon,
   title,
   description,
+  hideHeader = false,
   size = 'md',
   popupClassName,
   bodyClassName,
+  footerClassName,
   children,
   footer,
 }: DialogProps) {
@@ -63,39 +67,48 @@ export function Dialog({
               popupClassName
             )}
           >
-            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {icon && (
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-border-subtle bg-surface text-text-secondary [&_svg]:h-4 [&_svg]:w-4">
-                      {icon}
-                    </span>
+            {hideHeader ? (
+              <BaseDialog.Title className="sr-only">{title}</BaseDialog.Title>
+            ) : (
+              <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {icon && (
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-border-subtle bg-surface text-text-secondary [&_svg]:h-4 [&_svg]:w-4">
+                        {icon}
+                      </span>
+                    )}
+                    <BaseDialog.Title className="truncate text-sm text-text-primary">
+                      {title}
+                    </BaseDialog.Title>
+                  </div>
+                  {description && (
+                    <BaseDialog.Description className="text-xs leading-relaxed text-text-secondary">
+                      {description}
+                    </BaseDialog.Description>
                   )}
-                  <BaseDialog.Title className="truncate text-sm font-semibold text-text-bright">
-                    {title}
-                  </BaseDialog.Title>
                 </div>
-                {description && (
-                  <BaseDialog.Description className="text-xs leading-relaxed text-text-secondary">
-                    {description}
-                  </BaseDialog.Description>
-                )}
+                <BaseDialog.Close
+                  render={
+                    <IconButton
+                      size="sm"
+                      label="Закрыть окно"
+                      icon={<X className="h-3.5 w-3.5" />}
+                    />
+                  }
+                />
               </div>
-              <BaseDialog.Close
-                render={
-                  <IconButton
-                    size="sm"
-                    label="Закрыть окно"
-                    icon={<X className="h-3.5 w-3.5" />}
-                  />
-                }
-              />
-            </div>
+            )}
 
             <div className={cn('min-h-0 px-5 py-4', bodyClassName)}>{children}</div>
 
             {footer && (
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
+              <div
+                className={cn(
+                  'flex shrink-0 items-center justify-end gap-2 border-t border-border-subtle px-4 py-3',
+                  footerClassName
+                )}
+              >
                 {footer}
               </div>
             )}

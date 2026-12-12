@@ -42,7 +42,7 @@ export function TabsList({
       {children}
       <BaseTabs.Indicator
         className={cn(
-          'pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[4px] bg-panel border border-border-subtle shadow-[var(--shadow-sm)]',
+          'pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[var(--radius-xs)] bg-panel border border-border-subtle shadow-[var(--shadow-sm)]',
           'transition-[transform,width] duration-[var(--duration-normal)] ease-[var(--ease-standard)]',
           'w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)]'
         )}
@@ -64,7 +64,7 @@ export function TabsTab({
     <BaseTabs.Tab
       value={value}
       className={cn(
-        'focus-ring relative z-10 inline-flex h-[26px] items-center justify-center gap-1.5 rounded-[4px] px-2.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer select-none',
+        'focus-ring relative z-10 inline-flex h-[1.625rem] items-center justify-center gap-1.5 rounded-[var(--radius-xs)] px-2.5 text-xs whitespace-nowrap shrink-0 cursor-pointer select-none',
         'transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
         'text-text-secondary hover:text-text-primary data-[active]:text-text-primary',
         className

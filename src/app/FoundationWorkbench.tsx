@@ -124,7 +124,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <Layers className="h-4 w-4 text-text-secondary shrink-0" />
-                <h1 className="text-base font-semibold tracking-tight text-text-primary">
+                <h1 className="text-base tracking-tight text-text-primary">
                   Базовая архитектура интерфейса
                 </h1>
               </div>
@@ -171,7 +171,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             <section className="space-y-4 rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-5 shadow-[var(--shadow-sm)] lg:col-span-5">
               <div className="flex items-center justify-between">
-                <h2 className="text-[13px] font-semibold text-text-primary">
+                <h2 className="text-[13px] text-text-primary">
                   Поверхности, статусы и семантика
                 </h2>
                 <IconButton
@@ -219,7 +219,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-xs font-medium text-text-secondary">
+                    <div className="text-xs text-text-secondary">
                       Статусные и технические метки
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -237,15 +237,15 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[var(--status-warning-dot)]" />
-                        <span className="truncate text-[13px] font-medium text-text-primary">
+                        <span className="truncate text-[13px] text-text-primary">
                           Склад «Север»
                         </span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <span className="rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+                        <span className="rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] text-text-muted">
                           Демо
                         </span>
-                        <span className="rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] font-medium text-text-muted">
+                        <span className="rounded-[4px] border border-border-subtle bg-surface px-1.5 py-px text-[10px] text-text-muted">
                           Архив
                         </span>
                       </div>
@@ -254,19 +254,19 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                     <div className="grid grid-cols-4 gap-2 pt-1">
                       <div className="min-w-0">
                         <div className="truncate text-[11px] leading-4 text-text-muted">Источники</div>
-                        <div className="text-[13px] font-semibold leading-5 tabular-nums text-text-primary">
+                        <div className="text-[13px] leading-5 tabular-nums text-text-primary">
                           4
                         </div>
                       </div>
                       <div className="min-w-0">
                         <div className="truncate text-[11px] leading-4 text-text-muted">Строки</div>
-                        <div className="text-[13px] font-semibold leading-5 tabular-nums text-text-primary">
+                        <div className="text-[13px] leading-5 tabular-nums text-text-primary">
                           2 690
                         </div>
                       </div>
                       <div className="min-w-0">
                         <div className="truncate text-[11px] leading-4 text-text-muted">Замечания</div>
-                        <div className="text-[13px] font-semibold leading-5 tabular-nums text-[var(--status-danger-text)]">
+                        <div className="text-[13px] leading-5 tabular-nums text-[var(--status-danger-text)]">
                           147
                         </div>
                         <div className="text-[11px] leading-3.5 tabular-nums text-[var(--status-danger-text)]">
@@ -275,7 +275,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                       </div>
                       <div className="min-w-0 text-right">
                         <div className="truncate text-[11px] leading-4 text-text-muted">Проверка</div>
-                        <div className="text-[12px] font-medium leading-5 tabular-nums text-text-primary">
+                        <div className="text-[12px] leading-5 tabular-nums text-text-primary">
                           21.11.2026
                         </div>
                       </div>
@@ -289,7 +289,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                     className="focus-ring flex h-7 w-full cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-border-subtle bg-surface/40 px-2.5 text-left transition-colors hover:bg-panel-subtle"
                   >
                     <span className="flex items-center gap-2 text-xs">
-                      <span className="font-medium text-text-secondary">Сегодня</span>
+                      <span className="text-text-secondary">Сегодня</span>
                       <span className="text-text-muted">четверг</span>
                     </span>
                     <span className="flex items-center gap-2 text-text-muted">
@@ -319,7 +319,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
 
                 <TabsPanel value="typography" className="space-y-3">
                   <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface p-3 space-y-2">
-                    <div className="text-xs font-medium text-text-secondary">
+                    <div className="text-xs text-text-secondary">
                       UI Sans · Inter / System
                     </div>
                     <p className="text-[13px] leading-relaxed text-text-primary">
@@ -329,7 +329,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                   </div>
 
                   <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface p-3 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+                    <div className="flex items-center gap-1.5 text-xs text-text-secondary">
                       <Terminal className="h-3.5 w-3.5" />
                       <span>Monospace · JetBrains Mono</span>
                     </div>
@@ -344,7 +344,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
             <section className="space-y-5 rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-5 shadow-[var(--shadow-sm)] lg:col-span-7">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-[13px] font-semibold text-text-primary">
+                  <h2 className="text-[13px] text-text-primary">
                     Поля ввода и контролы интерфейса
                   </h2>
                   <p className="mt-0.5 text-xs text-text-secondary">
@@ -361,7 +361,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
               <Divider />
 
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-text-secondary">
+                <span className="block text-xs text-text-secondary">
                   Строка поиска с @-подсказками и индикатором применённых фильтров
                 </span>
                 <ProjectSearchBar
@@ -376,7 +376,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                 <div className="space-y-1.5">
                   <label
                     htmlFor="foundation-code-input"
-                    className="block text-xs font-medium text-text-secondary"
+                    className="block text-xs text-text-secondary"
                   >
                     Идентификатор (Input)
                   </label>
@@ -391,7 +391,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-text-secondary">
+                  <span className="block text-xs text-text-secondary">
                     Плотность строк (Select)
                   </span>
                   <Select
@@ -407,7 +407,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor="foundation-description-textarea"
-                  className="block text-xs font-medium text-text-secondary"
+                  className="block text-xs text-text-secondary"
                 >
                   Многострочное описание (Textarea, одинарная рамка, без Enter)
                 </label>
@@ -515,7 +515,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
 
           <section className="space-y-4 rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-5 shadow-[var(--shadow-sm)]">
             <div>
-              <h2 className="text-[13px] font-semibold text-text-primary">
+              <h2 className="text-[13px] text-text-primary">
                 Компоненты рабочего пространства: Sidebar, PanelSplitter и BottomPanel
               </h2>
               <p className="mt-0.5 text-xs text-text-secondary">
@@ -560,7 +560,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                         className={cn(
                           'rounded-[10px] border',
                           isCurrent
-                            ? 'border-border-default bg-surface text-text-bright hover:border-border-default hover:bg-surface/75'
+                            ? 'border-border-default bg-surface text-text-primary hover:border-border-default hover:bg-surface/75'
                             : 'border-transparent bg-transparent text-text-muted hover:border-transparent hover:bg-panel hover:text-text-primary'
                         )}
                         icon={<Icon className="h-5 w-5" strokeWidth={1.75} />}
@@ -576,7 +576,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
                     style={{ width: splitLeftWidth }}
                     className="flex shrink-0 flex-col justify-between rounded-[var(--radius-lg)] border border-border-subtle bg-panel p-3"
                   >
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                    <span className="text-[11px] uppercase tracking-wide text-text-secondary">
                       {sidebarTabSample}
                     </span>
                     <span className="font-mono text-[11px] text-text-muted">
@@ -596,7 +596,7 @@ export function FoundationWorkbench({ onBackToApp }: FoundationWorkbenchProps) {
 
               <div className="flex min-w-0 flex-1 flex-col rounded-[var(--radius-lg)] border border-border-subtle bg-panel overflow-hidden">
                 <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
-                  <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                  <span className="truncate text-[11px] uppercase tracking-wide text-text-secondary">
                     {bottomExpandedSample ? 'Нижняя панель развёрнута' : 'Вывод и сообщения'}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">

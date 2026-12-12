@@ -11,9 +11,14 @@ export function BrandMark({ size = 'sm', bare = false, className }: BrandMarkPro
     size === 'nav'
       ? 'h-6 w-6'
       : size === 'md'
-        ? 'h-8 w-8 rounded-[8px]'
-        : 'h-6 w-6 rounded-[6px]';
-  const svgSize = size === 'nav' ? 24 : size === 'md' ? 18 : 14;
+        ? 'h-8 w-8 rounded-[0.5rem]'
+        : 'h-6 w-6 rounded-[0.375rem]';
+  const svgClass =
+    size === 'nav'
+      ? 'h-6 w-6'
+      : size === 'md'
+        ? 'h-[1.125rem] w-[1.125rem]'
+        : 'h-3.5 w-3.5';
 
   return (
     <span
@@ -26,11 +31,10 @@ export function BrandMark({ size = 'sm', bare = false, className }: BrandMarkPro
       )}
     >
       <svg
-        width={svgSize}
-        height={svgSize}
         viewBox="0 0 24 24"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
+        className={svgClass}
       >
         <rect x="3" y="3" width="8" height="8" rx="2.2" fill="currentColor" />
         <rect

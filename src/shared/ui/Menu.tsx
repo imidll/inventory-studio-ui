@@ -62,7 +62,7 @@ export function MenuItem({
       title={title}
       onClick={onClick}
       className={cn(
-        'flex cursor-pointer items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-[13px] outline-none select-none',
+        'flex cursor-pointer items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-[0.8125rem] outline-none select-none',
         'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45',
         destructive
           ? 'text-[var(--status-danger-text)] data-[highlighted]:bg-[var(--status-danger-bg)]'

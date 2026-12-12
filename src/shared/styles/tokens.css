@@ -154,13 +154,13 @@
   --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Radii */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
 
   /* Control heights */
-  --control-sm: 28px;
-  --control-md: 32px;
-  --control-lg: 36px;
+  --control-sm: 1.75rem;
+  --control-md: 2rem;
+  --control-lg: 2.25rem;
 }

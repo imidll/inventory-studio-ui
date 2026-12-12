@@ -7,6 +7,7 @@ interface BottomPanelProps {
   visible: boolean;
   maximized: boolean;
   height: number;
+  headerLeft?: ReactNode;
   onToggleMaximize: () => void;
   onClose: () => void;
   children?: ReactNode;
@@ -16,6 +17,7 @@ export function BottomPanel({
   visible,
   maximized,
   height,
+  headerLeft,
   onToggleMaximize,
   onClose,
   children,
@@ -27,16 +29,18 @@ export function BottomPanel({
   return (
     <section
       aria-label="Нижняя панель"
-      style={maximized ? undefined : { height }}
+      style={maximized ? undefined : { height: `${height / 16}rem` }}
       className={cn(
         'flex flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]',
         maximized ? 'min-h-0 flex-1' : 'shrink-0'
       )}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
-        <span className="truncate text-[11px] font-semibold tracking-wide text-text-secondary uppercase">
-          Вывод и сообщения
-        </span>
+        {headerLeft ?? (
+          <span className="truncate text-[0.6875rem] tracking-wide text-text-secondary uppercase">
+            Вывод и сообщения
+          </span>
+        )}
 
         <div className="flex shrink-0 items-center gap-1">
           <IconButton

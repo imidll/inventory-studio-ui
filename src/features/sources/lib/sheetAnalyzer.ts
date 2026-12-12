@@ -10,6 +10,11 @@ import {
 
 export type SheetConfidence = 'high' | 'low';
 
+export interface SuspiciousRowInfo {
+  rowIndex: number;
+  reason: 'summary' | 'repeated-header' | 'divider';
+}
+
 export interface AnalyzedSheetDraft {
   recommendedHeaderRowIndex: number | null;
   confidence: SheetConfidence;
@@ -17,14 +22,9 @@ export interface AnalyzedSheetDraft {
   totalRows: number;
   columnCount: number;
   autoExcludedRowIndices: number[];
+  suspiciousRows: SuspiciousRowInfo[];
   suggestedKeyColumnId: string | null;
   columns: SourceColumnDef[];
-}
-
-export interface SheetStructureSignature {
-  headerRowIndex: number | null;
-  columnCount: number;
-  normalizedHeaders: string[];
 }
 
 const SUMMARY_ROW_PATTERN =
@@ -36,11 +36,11 @@ const KEY_COLUMN_HINT_PATTERN =
 const HEADER_KEYWORD_PATTERN =
   /(инвентар|наименован|объект|мол|участ|количеств|отклонен|стоимост|сумм|дат|статус|качеств|примечан|артикул|код|номер|единиц|категор|склад)/i;
 
-export function isRowCompletelyEmpty(row: SourceCellValue[]): boolean {
+function isRowCompletelyEmpty(row: SourceCellValue[]): boolean {
   return row.every((cell) => isCellValueEmpty(cell));
 }
 
-export function isLikelySummaryRow(row: SourceCellValue[]): boolean {
+function isLikelySummaryRow(row: SourceCellValue[]): boolean {
   const nonEmpty = row.filter((cell) => !isCellValueEmpty(cell));
   if (nonEmpty.length === 0) return false;
   const firstTwo = nonEmpty.slice(0, 2);
@@ -48,6 +48,34 @@ export function isLikelySummaryRow(row: SourceCellValue[]): boolean {
     if (typeof cell !== 'string') return false;
     return SUMMARY_ROW_PATTERN.test(cell.trim());
   });
+}
+
+function isDividerRow(row: SourceCellValue[]): boolean {
+  const nonEmpty = row.filter((cell) => !isCellValueEmpty(cell));
+  if (nonEmpty.length === 0) return false;
+  return nonEmpty.every((cell) => {
+    if (typeof cell !== 'string') return false;
+    const trimmed = cell.trim();
+    return /^[-=_*—–.\s]{2,}$/.test(trimmed);
+  });
+}
+
+function isRepeatedHeaderRow(
+  row: SourceCellValue[],
+  columns: SourceColumnDef[],
+  headerRowIndex: number | null
+): boolean {
+  if (headerRowIndex === null || columns.length === 0) return false;
+  const namedCols = columns.filter((c) => c.originalHeader.trim().length > 0);
+  if (namedCols.length < 2) return false;
+  let matches = 0;
+  for (const col of namedCols) {
+    const val = normalizeCellText(row[col.index] ?? null).toLowerCase();
+    if (val && val === col.originalHeader.trim().toLowerCase()) {
+      matches += 1;
+    }
+  }
+  return matches / namedCols.length >= 0.75;
 }
 
 function normalizeCellText(value: SourceCellValue): string {
@@ -175,11 +203,34 @@ export function computeAutoExcludedRowIndices(
 
   for (let r = startRow; r < rows.length; r += 1) {
     const row = rows[r] ?? [];
-    if (isRowCompletelyEmpty(row) || isLikelySummaryRow(row)) {
+    if (isRowCompletelyEmpty(row)) {
       excluded.push(r);
     }
   }
   return excluded;
+}
+
+export function detectSuspiciousRows(
+  rows: SourceCellValue[][],
+  columns: SourceColumnDef[],
+  headerRowIndex: number | null
+): SuspiciousRowInfo[] {
+  const startRow = headerRowIndex === null ? 0 : headerRowIndex + 1;
+  const result: SuspiciousRowInfo[] = [];
+
+  for (let r = startRow; r < rows.length; r += 1) {
+    const row = rows[r] ?? [];
+    if (isRowCompletelyEmpty(row)) continue;
+    if (isDividerRow(row)) {
+      result.push({ rowIndex: r, reason: 'divider' });
+    } else if (isRepeatedHeaderRow(row, columns, headerRowIndex)) {
+      result.push({ rowIndex: r, reason: 'repeated-header' });
+    } else if (isLikelySummaryRow(row)) {
+      result.push({ rowIndex: r, reason: 'summary' });
+    }
+  }
+
+  return result;
 }
 
 export function suggestKeyColumnId(
@@ -230,6 +281,7 @@ export function analyzeSheetStructure(rows: SourceCellValue[][]): AnalyzedSheetD
       totalRows: 0,
       columnCount: 0,
       autoExcludedRowIndices: [],
+      suspiciousRows: [],
       suggestedKeyColumnId: null,
       columns: [],
     };
@@ -327,6 +379,7 @@ export function analyzeSheetStructure(rows: SourceCellValue[][]): AnalyzedSheetD
       totalRows: rows.length,
       columnCount,
       autoExcludedRowIndices: computeAutoExcludedRowIndices(rows, null),
+      suspiciousRows: detectSuspiciousRows(rows, columns, null),
       suggestedKeyColumnId: null,
       columns,
     };
@@ -367,6 +420,7 @@ export function analyzeSheetStructure(rows: SourceCellValue[][]): AnalyzedSheetD
   const headerRowIndex = top.textRatio < 0.35 ? null : top.rowIndex;
   const columns = buildColumnsForHeaderRow(rows, headerRowIndex, columnCount);
   const autoExcludedRowIndices = computeAutoExcludedRowIndices(rows, headerRowIndex);
+  const suspiciousRows = detectSuspiciousRows(rows, columns, headerRowIndex);
   const suggestedKeyColumnId = suggestKeyColumnId(rows, columns, headerRowIndex);
 
   return {
@@ -376,6 +430,7 @@ export function analyzeSheetStructure(rows: SourceCellValue[][]): AnalyzedSheetD
     totalRows: rows.length,
     columnCount,
     autoExcludedRowIndices,
+    suspiciousRows,
     suggestedKeyColumnId,
     columns,
   };
@@ -407,44 +462,4 @@ export function buildDatasetRowsFromMatrix(
   }
 
   return result;
-}
-
-export function getStructureSignature(
-  columns: SourceColumnDef[],
-  headerRowIndex: number | null
-): SheetStructureSignature {
-  return {
-    headerRowIndex,
-    columnCount: columns.length,
-    normalizedHeaders: columns.map((c) => (c.originalHeader || c.label).trim().toLowerCase()),
-  };
-}
-
-export function areStructuresSimilar(
-  a: SheetStructureSignature,
-  b: SheetStructureSignature
-): boolean {
-  if (a.columnCount === 0 || b.columnCount === 0) return false;
-  if (Math.abs(a.columnCount - b.columnCount) > 1) return false;
-
-  const minLen = Math.min(a.normalizedHeaders.length, b.normalizedHeaders.length);
-  if (minLen === 0) return false;
-
-  if (a.headerRowIndex === null && b.headerRowIndex === null) {
-    return a.columnCount === b.columnCount;
-  }
-
-  const aSet = new Set(a.normalizedHeaders.filter(Boolean));
-  const bSet = new Set(b.normalizedHeaders.filter(Boolean));
-  if (aSet.size === 0 || bSet.size === 0) {
-    return a.columnCount === b.columnCount && a.headerRowIndex === b.headerRowIndex;
-  }
-
-  let overlap = 0;
-  for (const h of aSet) {
-    if (bSet.has(h)) overlap += 1;
-  }
-
-  const maxSet = Math.max(aSet.size, bSet.size);
-  return overlap / maxSet >= 0.75;
 }

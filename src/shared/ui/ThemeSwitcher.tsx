@@ -19,12 +19,12 @@ export function ThemeSwitcher() {
       label={label}
       tooltipSide="bottom"
       onClick={() => setMode(nextTheme)}
-      className="rounded-[7px] text-text-secondary hover:text-text-bright"
+      className="rounded-[0.4375rem] text-text-secondary hover:text-text-bright"
       icon={
         isDark ? (
-          <Moon className="h-[18px] w-[18px]" />
+          <Moon className="h-[1.125rem] w-[1.125rem]" />
         ) : (
-          <Sun className="h-[18px] w-[18px]" />
+          <Sun className="h-[1.125rem] w-[1.125rem]" />
         )
       }
     />

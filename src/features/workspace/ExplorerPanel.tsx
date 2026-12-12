@@ -42,11 +42,11 @@ export function ExplorerPanel({
   return (
     <aside
       aria-label={`Проводник: ${meta.title}`}
-      style={{ width }}
+      style={{ width: `${width / 16}rem` }}
       className="flex shrink-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]"
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
-        <span className="truncate text-[11px] font-semibold tracking-wide text-text-secondary uppercase">
+        <span className="truncate text-[0.6875rem] tracking-wide text-text-secondary uppercase">
           {meta.title}
         </span>
         {headerActions}
@@ -56,7 +56,7 @@ export function ExplorerPanel({
         <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-5 text-center">
           <div className="m-auto flex flex-col items-center">
             <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
-              <Icon className="h-[18px] w-[18px]" />
+              <Icon className="h-[1.125rem] w-[1.125rem]" />
             </div>
             <p className="mt-3 text-xs leading-relaxed text-text-secondary">{meta.emptyText}</p>
           </div>

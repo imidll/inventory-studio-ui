@@ -34,8 +34,8 @@ export function SearchSyntaxPopover() {
       <div className="space-y-2 border-t border-border-subtle pt-2.5">
         {SYNTAX_EXAMPLES.map((item) => (
           <div key={item.syntax} className="space-y-0.5">
-            <div className="font-mono text-[11px] text-text-primary">{item.syntax}</div>
-            <div className="text-[11px] leading-snug text-text-muted">{item.meaning}</div>
+            <div className="font-mono text-[0.6875rem] text-text-primary">{item.syntax}</div>
+            <div className="text-[0.6875rem] leading-snug text-text-muted">{item.meaning}</div>
           </div>
         ))}
       </div>

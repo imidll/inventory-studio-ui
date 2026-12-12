@@ -472,9 +472,9 @@ export function ProjectSearchBar({
           id="project-search-suggestions"
           role="listbox"
           aria-label="Подсказки фильтров поиска"
-          className="absolute top-full left-0 z-40 mt-1.5 max-h-64 w-max min-w-[320px] max-w-full overflow-y-auto rounded-[var(--radius-md)] border border-border-default bg-elevated p-1 shadow-[var(--shadow-md)]"
+          className="absolute top-full left-0 z-40 mt-1.5 max-h-64 w-max min-w-[20rem] max-w-full overflow-y-auto rounded-[var(--radius-md)] border border-border-default bg-elevated p-1 shadow-[var(--shadow-md)]"
         >
-          <div className="px-2.5 py-1 text-[11px] text-text-muted">
+          <div className="px-2.5 py-1 text-[0.6875rem] text-text-muted">
             Фильтры · ↑↓ и Enter
           </div>
           {suggestions.map((item, index) => {
@@ -499,7 +499,7 @@ export function ProjectSearchBar({
                   isActive ? 'bg-surface' : 'hover:bg-surface/60'
                 )}
               >
-                <span className="shrink-0 whitespace-nowrap font-mono text-xs font-medium text-accent">
+                <span className="shrink-0 whitespace-nowrap font-mono text-xs text-accent">
                   {item.insertText}
                 </span>
                 <span className="whitespace-nowrap text-xs text-text-secondary">

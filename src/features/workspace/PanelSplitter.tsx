@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cn } from '@/shared/lib/cn';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 interface PanelSplitterProps {
   orientation: 'vertical' | 'horizontal';
@@ -20,6 +21,7 @@ export function PanelSplitter({
   invertDelta = false,
   onResize,
 }: PanelSplitterProps) {
+  const uiScale = useWorkspaceStore((state) => state.uiScale);
   const [dragging, setDragging] = useState(false);
   const startCoordRef = useRef(0);
   const startValueRef = useRef(value);
@@ -38,7 +40,7 @@ export function PanelSplitter({
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
     const currentCoord = isVertical ? event.clientX : event.clientY;
-    const rawDelta = currentCoord - startCoordRef.current;
+    const rawDelta = (currentCoord - startCoordRef.current) / (uiScale || 1);
     const delta = invertDelta ? -rawDelta : rawDelta;
     onResize(startValueRef.current + delta);
   };
@@ -102,8 +104,8 @@ export function PanelSplitter({
             ? 'bg-accent'
             : 'bg-transparent group-hover:bg-accent group-focus-visible:bg-accent',
           isVertical
-            ? 'inset-y-3 left-1/2 w-[2px] -translate-x-1/2'
-            : 'inset-x-3 top-1/2 h-[2px] -translate-y-1/2'
+            ? 'inset-y-3 left-1/2 w-[0.125rem] -translate-x-1/2'
+            : 'inset-x-3 top-1/2 h-[0.125rem] -translate-y-1/2'
         )}
       />
     </div>

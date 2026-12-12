@@ -17,7 +17,7 @@ const iconSizeClasses: Record<IconButtonSize, string> = {
   sm: 'h-7 w-7',
   md: 'h-8 w-8',
   lg: 'h-9 w-9',
-  xl: 'h-[38px] w-[38px]',
+  xl: 'h-[2.375rem] w-[2.375rem]',
 };
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(

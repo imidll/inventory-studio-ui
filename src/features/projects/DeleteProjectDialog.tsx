@@ -34,13 +34,13 @@ export function DeleteProjectDialog({
           renderedProject.isFavorite ? (
             <>
               Проект{' '}
-              <span className="font-medium text-text-primary">«{renderedProject.name}»</span>{' '}
+              <span className="text-text-primary">«{renderedProject.name}»</span>{' '}
               отмечен как избранный и защищён от удаления. Сначала снимите отметку избранного.
             </>
           ) : (
             <>
               Проект{' '}
-              <span className="font-medium text-text-primary">«{renderedProject.name}»</span> будет
+              <span className="text-text-primary">«{renderedProject.name}»</span> будет
               удалён без возможности восстановления. Это действие нельзя отменить.
             </>
           )

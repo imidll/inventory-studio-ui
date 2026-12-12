@@ -12,7 +12,7 @@ export function ProjectStatusLabel({ status, className }: ProjectStatusLabelProp
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-text-secondary',
+        'inline-flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 text-text-secondary',
         className
       )}
     >

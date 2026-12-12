@@ -69,7 +69,7 @@ export function AlertDialog({
                       {icon}
                     </span>
                   )}
-                  <BaseAlertDialog.Title className="truncate text-sm font-semibold text-text-bright">
+                  <BaseAlertDialog.Title className="truncate text-sm text-text-primary">
                     {title}
                   </BaseAlertDialog.Title>
                 </div>

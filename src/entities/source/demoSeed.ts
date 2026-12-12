@@ -212,19 +212,39 @@ function buildInventoryRows(
           ? 'Пересчёт выполнен повторно по ведомости смены'
           : 'Первичная выгрузка учётного контура';
 
+    const invCode =
+      i === 7 && count > 7
+        ? `${prefix}-${String(10001 + seedOffset + 1).padStart(6, '0')}`
+        : i === 10
+          ? ` ${prefix}-${String(10001 + idx).padStart(6, '0')} `
+          : `${prefix}-${String(10001 + idx).padStart(6, '0')}`;
+
+    const custodian =
+      i === 0
+        ? '— не задан —'
+        : (CUSTODIANS[idx % CUSTODIANS.length] ?? 'Основной участок');
+
+    const dateCell: SourceCellValue =
+      i === 9 ? '07-12-26' : `${DATE_ISO_PREFIX}${rowDate.toISOString()}`;
+
+    const statusCell: SourceCellValue =
+      i === 3 || idx % 19 === 0
+        ? null
+        : (SOURCE_STATUSES[idx % SOURCE_STATUSES.length] ?? 'Сверено');
+
     const cells: Record<string, SourceCellValue> = {
-      col_0: `${prefix}-${String(10001 + idx).padStart(6, '0')}`,
+      col_0: invCode,
       col_1: `${EQUIPMENT_OBJECTS[idx % EQUIPMENT_OBJECTS.length]} #${(idx % 85) + 1}`,
-      col_2: CUSTODIANS[idx % CUSTODIANS.length] ?? 'Основной участок',
+      col_2: custodian,
       col_3: bookQty,
       col_4: factQty,
       col_5: factQty - bookQty,
       col_6: bookCost,
       col_7: diffCost,
-      col_8: `${DATE_ISO_PREFIX}${rowDate.toISOString()}`,
+      col_8: dateCell,
       col_9: quality,
       col_10: note,
-      col_11: idx % 19 === 0 ? null : (SOURCE_STATUSES[idx % SOURCE_STATUSES.length] ?? 'Сверено'),
+      col_11: statusCell,
     };
 
     rows.push({

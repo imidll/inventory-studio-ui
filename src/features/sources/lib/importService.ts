@@ -14,8 +14,10 @@ import {
   buildColumnsForHeaderRow,
   buildDatasetRowsFromMatrix,
   computeAutoExcludedRowIndices,
+  detectSuspiciousRows,
   suggestKeyColumnId,
   type SheetConfidence,
+  type SuspiciousRowInfo,
 } from '@/features/sources/lib/sheetAnalyzer';
 
 export type ReviewSheetStatus = 'ready' | 'needs-review' | 'error' | 'skipped';
@@ -30,7 +32,9 @@ export interface ReviewSheetItem {
   headerRowIndex: number | null;
   keyColumnId: string | null;
   columns: SourceColumnDef[];
+  excludedColumnIds: string[];
   excludedRowIndices: number[];
+  suspiciousRows: SuspiciousRowInfo[];
   confidence: SheetConfidence;
   confidenceReason: string;
   confirmedByUser: boolean;
@@ -75,6 +79,9 @@ const SUPPORTED_EXTENSIONS = new Set<SourceExtension>(['xlsx', 'xls', 'csv']);
 export function getReviewSheetStatus(sheet: ReviewSheetItem): ReviewSheetStatus {
   if (sheet.errorMessage) return 'error';
   if (sheet.skipped) return 'skipped';
+  if (sheet.columns.length > 0 && sheet.excludedColumnIds.length >= sheet.columns.length) {
+    return 'error';
+  }
   if (sheet.confidence === 'low' && !sheet.confirmedByUser) return 'needs-review';
   return 'ready';
 }
@@ -277,7 +284,9 @@ export async function parseLocalFileToReviewDraft(file: File): Promise<ReviewFil
           headerRowIndex: null,
           keyColumnId: null,
           columns: [],
+          excludedColumnIds: [],
           excludedRowIndices: [],
+          suspiciousRows: [],
           confidence: 'low',
           confidenceReason: 'Не удалось прочитать лист из книги.',
           confirmedByUser: false,
@@ -298,7 +307,9 @@ export async function parseLocalFileToReviewDraft(file: File): Promise<ReviewFil
           headerRowIndex: null,
           keyColumnId: null,
           columns: [],
+          excludedColumnIds: [],
           excludedRowIndices: [],
+          suspiciousRows: [],
           confidence: 'low',
           confidenceReason: 'Лист пуст.',
           confirmedByUser: false,
@@ -318,7 +329,9 @@ export async function parseLocalFileToReviewDraft(file: File): Promise<ReviewFil
         headerRowIndex: analysis.recommendedHeaderRowIndex,
         keyColumnId: analysis.suggestedKeyColumnId,
         columns: analysis.columns,
+        excludedColumnIds: [],
         excludedRowIndices: analysis.autoExcludedRowIndices,
+        suspiciousRows: analysis.suspiciousRows,
         confidence: analysis.confidence,
         confidenceReason: analysis.reason,
         confirmedByUser: analysis.confidence === 'high',
@@ -364,21 +377,65 @@ export function updateSheetHeaderRow(
   nextHeaderRowIndex: number | null
 ): ReviewSheetItem {
   const columns = buildColumnsForHeaderRow(sheet.rawRows, nextHeaderRowIndex, sheet.columnCount);
+  const validExcluded = sheet.excludedColumnIds.filter((id) =>
+    columns.some((c) => c.id === id)
+  );
+  const excludedSet = new Set(validExcluded);
+  const activeCols = columns.filter((c) => !excludedSet.has(c.id));
   const autoExcluded = computeAutoExcludedRowIndices(sheet.rawRows, nextHeaderRowIndex);
+  const suspiciousRows = detectSuspiciousRows(sheet.rawRows, activeCols, nextHeaderRowIndex);
   const keyStillExists =
-    sheet.keyColumnId !== null && columns.some((c) => c.id === sheet.keyColumnId);
+    sheet.keyColumnId !== null && activeCols.some((c) => c.id === sheet.keyColumnId);
   const suggestedKey = keyStillExists
     ? sheet.keyColumnId
-    : suggestKeyColumnId(sheet.rawRows, columns, nextHeaderRowIndex);
+    : suggestKeyColumnId(sheet.rawRows, activeCols, nextHeaderRowIndex);
 
   return {
     ...sheet,
     headerRowIndex: nextHeaderRowIndex,
     columns,
+    excludedColumnIds: validExcluded,
     excludedRowIndices: autoExcluded,
+    suspiciousRows,
     keyColumnId: suggestedKey,
     confirmedByUser: true,
   };
+}
+
+export function analyzeKeyColumnIssues(sheet: ReviewSheetItem): {
+  emptyCount: number;
+  duplicateCount: number;
+} {
+  if (!sheet.keyColumnId || sheet.excludedColumnIds.includes(sheet.keyColumnId)) {
+    return { emptyCount: 0, duplicateCount: 0 };
+  }
+  const keyCol = sheet.columns.find((c) => c.id === sheet.keyColumnId);
+  if (!keyCol) {
+    return { emptyCount: 0, duplicateCount: 0 };
+  }
+
+  const startRow = sheet.headerRowIndex === null ? 0 : sheet.headerRowIndex + 1;
+  const excludedSet = new Set(sheet.excludedRowIndices);
+  const seen = new Set<string>();
+  let emptyCount = 0;
+  let duplicateCount = 0;
+
+  for (let r = startRow; r < sheet.rawRows.length; r += 1) {
+    if (excludedSet.has(r)) continue;
+    const val = sheet.rawRows[r]?.[keyCol.index] ?? null;
+    if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) {
+      emptyCount += 1;
+      continue;
+    }
+    const normalized = String(val).trim().toLowerCase();
+    if (seen.has(normalized)) {
+      duplicateCount += 1;
+    } else {
+      seen.add(normalized);
+    }
+  }
+
+  return { emptyCount, duplicateCount };
 }
 
 function yieldToUiThread(): Promise<void> {
@@ -475,10 +532,18 @@ export async function prepareBatchImportPayload(params: {
         currentLabel: `${draft.displayName} · ${sheet.sheetName}`,
       });
 
+      const excludedColSet = new Set(sheet.excludedColumnIds);
+      const includedColumns = sheet.columns.filter((c) => !excludedColSet.has(c.id));
+      if (includedColumns.length === 0) {
+        errorCount += 1;
+        errors.push(`${draft.fileName} / ${sheet.sheetName}: Не выбрано ни одного столбца.`);
+        continue;
+      }
+
       const excludedSet = new Set(sheet.excludedRowIndices);
       const rows = buildDatasetRowsFromMatrix(
         sheet.rawRows,
-        sheet.columns,
+        includedColumns,
         sheet.headerRowIndex,
         excludedSet
       );
@@ -494,6 +559,10 @@ export async function prepareBatchImportPayload(params: {
       const datasetId = createSourceId('ds');
       const startRow = sheet.headerRowIndex === null ? 0 : sheet.headerRowIndex + 1;
       const totalDataCandidateRows = Math.max(0, sheet.rawRows.length - startRow);
+      const validKeyColId =
+        sheet.keyColumnId && includedColumns.some((c) => c.id === sheet.keyColumnId)
+          ? sheet.keyColumnId
+          : null;
 
       datasets.push({
         id: datasetId,
@@ -502,10 +571,10 @@ export async function prepareBatchImportPayload(params: {
         name: sheet.sheetName,
         sheetIndex: sheet.sheetIndex,
         rowCount: rows.length,
-        columnCount: sheet.columns.length,
+        columnCount: includedColumns.length,
         headerRowIndex: sheet.headerRowIndex,
-        keyColumnId: sheet.keyColumnId,
-        columns: sheet.columns,
+        keyColumnId: validKeyColId,
+        columns: includedColumns,
         excludedRowCount: Math.max(0, totalDataCandidateRows - rows.length),
         importedAt: now,
       });
