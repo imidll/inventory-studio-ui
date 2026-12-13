@@ -10,8 +10,10 @@ import {
   resolveReportVariables,
   type ReportVariableContext,
 } from '@/features/reports/lib/variables';
+import { buildReportAuditSummary } from '@/features/audit/adapters/reportsContextAdapter';
 import { cn } from '@/shared/lib/cn';
 import { Input } from '@/shared/ui/Input';
+import { useAuditStore } from '@/store/auditStore';
 import { useReportsStore } from '@/store/reportsStore';
 import { useSourcesStore } from '@/store/sourcesStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -83,6 +85,8 @@ function DocumentInspectorContent({
   const sourceFiles = useSourcesStore((state) => state.files);
   const sourceDatasets = useSourcesStore((state) => state.datasets);
   const sourceRowsCache = useSourcesStore((state) => state.rowsCache);
+  const auditFindings = useAuditStore((state) => state.findings);
+  const auditRuns = useAuditStore((state) => state.runs);
 
   const [sender, setSender] = useState(doc.sender ?? '');
   const [recipient, setRecipient] = useState(doc.recipient ?? '');
@@ -120,6 +124,11 @@ function DocumentInspectorContent({
     [doc.folderId, foldersById]
   );
 
+  const auditSummary = useMemo(
+    () => buildReportAuditSummary(auditFindings, auditRuns),
+    [auditFindings, auditRuns]
+  );
+
   const variableSummary = useMemo(() => {
     const readyDatasetFileIds = new Set(sourceDatasets.map((ds) => ds.fileId));
     const readyFilesCount = sourceFiles.filter(
@@ -136,6 +145,7 @@ function DocumentInspectorContent({
       filesCount: readyFilesCount,
       datasetsCount: sourceDatasets.length,
       rowsCount: totalRows,
+      auditSummary,
     };
     return resolveReportVariables(draftContent, ctx, 'preview').items;
   }, [
@@ -146,6 +156,7 @@ function DocumentInspectorContent({
     sourceFiles,
     sourceDatasets,
     sourceRowsCache,
+    auditSummary,
   ]);
 
   return (

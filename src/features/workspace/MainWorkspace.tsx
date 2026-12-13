@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { FileText, Grid2x2Plus, ShieldCheck } from 'lucide-react';
+import { cn } from '@/shared/lib/cn';
+import { TabMenu } from '@/features/workspace/TabMenu';
 import type { WorkspaceSection } from '@/store/workspaceStore';
 
 interface MainWorkspaceProps {
@@ -49,11 +51,20 @@ export function MainWorkspace({
   return (
     <main
       aria-label={meta.title}
-      className="flex min-h-0 min-w-[20rem] flex-1 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]"
+      className={cn(
+        'flex min-h-0 min-w-[20rem] flex-1 flex-col overflow-hidden',
+        !workspaceSlot &&
+          'rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]'
+      )}
     >
       {workspaceSlot ?? (
         <>
-          <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-3.5" />
+          <TabMenu
+            ariaLabel={`Открытые вкладки раздела «${meta.title}»`}
+            items={[]}
+            onSelect={() => {}}
+            onClose={() => {}}
+          />
           <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <div className="m-auto w-full max-w-md text-center">
               <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-secondary">

@@ -12,15 +12,18 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
+  Download,
   FilePlus2,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
-  LayoutTemplate,
+  FolderInput,
   Pencil,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -28,23 +31,33 @@ import {
   validateReportFolderName,
   type ReportDocument,
   type ReportFolder,
+  type ReportTemplate,
 } from '@/entities/report/types';
 import {
-  CreateFromTemplateDialog,
   DeleteReportConfirmDialog,
   SaveAsTemplateDialog,
   type DeleteReportConfirmTarget,
 } from '@/features/reports/components/ReportTreeDialogs';
+import { downloadReportMarkdown } from '@/features/reports/lib/exportReport';
+import { InlineNameInput } from '@/features/workspace/InlineNameInput';
+import { PanelSplitter } from '@/features/workspace/PanelSplitter';
+import { useExplorerMarqueeSelection } from '@/features/workspace/useExplorerMarqueeSelection';
+import {
+  clearWorkspaceDragData,
+  writeWorkspaceDragData,
+} from '@/features/workspace/workspaceDrag';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/Button';
 import {
   ContextMenuItem,
   ContextMenuLabel,
   ContextMenuSeparator,
+  ContextMenuSubmenu,
   ControlledContextMenu,
 } from '@/shared/ui/ContextMenu';
 import { IconButton } from '@/shared/ui/IconButton';
 import { useReportsStore, type BatchReportTreeNodeRef } from '@/store/reportsStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 type NodeKind = 'folder' | 'document';
 
@@ -78,6 +91,11 @@ function collectFolderDescendantIds(folderId: string, folders: ReportFolder[]): 
   return result;
 }
 
+function toTemplateDownloadName(name: string): string {
+  const cleaned = name.replace(/[\\/:*?"<>|]/g, '_').trim();
+  return cleaned || 'template';
+}
+
 type VisibleReportRow =
   | {
       type: 'inline-create';
@@ -85,6 +103,8 @@ type VisibleReportRow =
       key: string;
       parentId: string | null;
       depth: number;
+      initialContent?: string;
+      suggestedName?: string;
     }
   | {
       type: 'folder';
@@ -109,117 +129,21 @@ type ContextTarget =
   | { kind: 'document'; doc: ReportDocument }
   | { kind: 'multi'; keys: string[] };
 
-interface InlineNameInputProps {
-  initialValue: string;
-  placeholder: string;
-  selectStemOnly?: boolean;
-  ariaLabel: string;
-  validate: (raw: string) => { ok: true; value: string } | { ok: false; error: string };
-  onCommit: (value: string) => void;
-  onCancel: () => void;
-}
+type TemplateContextTarget =
+  | { kind: 'empty' }
+  | { kind: 'single'; template: ReportTemplate }
+  | { kind: 'multi'; templates: ReportTemplate[] };
 
-function InlineNameInput({
-  initialValue,
-  placeholder,
-  selectStemOnly = false,
-  ariaLabel,
-  validate,
-  onCommit,
-  onCancel,
-}: InlineNameInputProps) {
-  const [value, setValue] = useState(initialValue);
-  const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const finishedRef = useRef(false);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.focus();
-    if (selectStemOnly) {
-      const dot = initialValue.lastIndexOf('.');
-      el.setSelectionRange(0, dot > 0 ? dot : initialValue.length);
-    } else {
-      el.select();
-    }
-  }, [initialValue, selectStemOnly]);
-
-  const tryCommit = (cancelIfEmpty: boolean) => {
-    if (finishedRef.current) return;
-    if (cancelIfEmpty && value.trim().length === 0) {
-      finishedRef.current = true;
-      onCancel();
-      return;
-    }
-    const res = validate(value);
-    if (!res.ok) {
-      if (cancelIfEmpty) {
-        finishedRef.current = true;
-        onCancel();
-        return;
-      }
-      setError(res.error);
-      inputRef.current?.focus();
-      return;
-    }
-    finishedRef.current = true;
-    onCommit(res.value);
-  };
-
-  const handleCancel = () => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onCancel();
-  };
-
-  return (
-    <input
-      ref={inputRef}
-      type="text"
-      value={value}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-      aria-invalid={Boolean(error)}
-      title={error ?? undefined}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        setValue(e.target.value);
-        if (error) setError(null);
-      }}
-      onBlur={() => tryCommit(true)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          tryCommit(false);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          handleCancel();
-        }
-      }}
-      className={cn(
-        'h-5 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs outline-none placeholder:text-text-muted',
-        error
-          ? 'text-[var(--status-danger-text)] underline decoration-[var(--status-danger-text)] underline-offset-2'
-          : 'text-text-primary'
-      )}
-    />
-  );
-}
 
 export function ReportsExplorerHeaderActions() {
   const selection = useReportsStore((state) => state.selection);
   const documents = useReportsStore((state) => state.documents);
-  const templates = useReportsStore((state) => state.templates);
   const folders = useReportsStore((state) => state.folders);
   const startInlineCreateDocument = useReportsStore((state) => state.startInlineCreateDocument);
   const startInlineCreateFolder = useReportsStore((state) => state.startInlineCreateFolder);
-  const createDocument = useReportsStore((state) => state.createDocument);
-  const deleteTemplate = useReportsStore((state) => state.deleteTemplate);
+  const importDocumentFiles = useReportsStore((state) => state.importDocumentFiles);
 
-  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const resolveParentFolderId = useMemo((): string | null => {
     if (selection.type === 'folder' && folders.some((f) => f.id === selection.folderId)) {
@@ -243,34 +167,39 @@ export function ReportsExplorerHeaderActions() {
       <IconButton
         size="xs"
         variant="ghost"
-        label="Новый документ из шаблона"
-        icon={<LayoutTemplate className="h-3.5 w-3.5" />}
-        onClick={() => setTemplateDialogOpen(true)}
-      />
-      <IconButton
-        size="xs"
-        variant="ghost"
         label="Новая папка"
         icon={<FolderPlus className="h-3.5 w-3.5" />}
         onClick={() => startInlineCreateFolder(resolveParentFolderId)}
       />
-
-      <CreateFromTemplateDialog
-        open={templateDialogOpen}
-        templates={templates}
-        folders={folders}
-        defaultFolderId={resolveParentFolderId}
-        onOpenChange={setTemplateDialogOpen}
-        onCreate={({ name, folderId, template }) => {
-          void createDocument(name, folderId, template.content);
-        }}
-        onDeleteCustomTemplate={(templateId) => {
-          void deleteTemplate(templateId);
+      <IconButton
+        size="xs"
+        variant="ghost"
+        label="Импортировать файлы отчётов"
+        icon={<Upload className="h-3.5 w-3.5" />}
+        onClick={() => fileInputRef.current?.click()}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".md,.markdown,.txt,text/markdown,text/plain"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length > 0) {
+            void importDocumentFiles(files, resolveParentFolderId);
+          }
+          e.target.value = '';
         }}
       />
     </div>
   );
 }
+
+const TEMPLATES_MIN_HEIGHT = 100;
+const TEMPLATES_MAX_HEIGHT = 480;
+const TEMPLATES_DEFAULT_HEIGHT = 180;
+const TREE_MIN_HEIGHT = 88;
 
 export function ReportsExplorer() {
   const loading = useReportsStore((state) => state.loading);
@@ -282,9 +211,11 @@ export function ReportsExplorer() {
   const selection = useReportsStore((state) => state.selection);
   const activeTabId = useReportsStore((state) => state.activeTabId);
   const dirtyDocIds = useReportsStore((state) => state.dirtyDocIds);
+  const draftContentByDocId = useReportsStore((state) => state.draftContentByDocId);
   const inlineAction = useReportsStore((state) => state.inlineAction);
 
   const openDocumentTab = useReportsStore((state) => state.openDocumentTab);
+  const openDocumentTabs = useReportsStore((state) => state.openDocumentTabs);
   const setSelection = useReportsStore((state) => state.setSelection);
   const toggleFolderExpanded = useReportsStore((state) => state.toggleFolderExpanded);
   const setFolderExpanded = useReportsStore((state) => state.setFolderExpanded);
@@ -304,31 +235,87 @@ export function ReportsExplorer() {
   const batchDeleteNodes = useReportsStore((state) => state.batchDeleteNodes);
   const saveAsTemplate = useReportsStore((state) => state.saveAsTemplate);
   const deleteTemplate = useReportsStore((state) => state.deleteTemplate);
+  const deleteTemplates = useReportsStore((state) => state.deleteTemplates);
+  const importDocumentFiles = useReportsStore((state) => state.importDocumentFiles);
+  const importTemplateFiles = useReportsStore((state) => state.importTemplateFiles);
+
+  const uiScale = useWorkspaceStore((state) => state.uiScale);
 
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [isTreeFocused, setIsTreeFocused] = useState(false);
   const anchorKeyRef = useRef<string | null>(null);
 
+  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([]);
+  const [focusedTemplateId, setFocusedTemplateId] = useState<string | null>(null);
+  const [isTemplatesFocused, setIsTemplatesFocused] = useState(false);
+  const templateAnchorRef = useRef<string | null>(null);
+
   const [draggedNodes, setDraggedNodes] = useState<BatchReportTreeNodeRef[]>([]);
+  const [draggedTemplates, setDraggedTemplates] = useState<ReportTemplate[]>([]);
   const [dropTargetId, setDropTargetId] = useState<string | '__root__' | null>(null);
+  const [isTemplatesFileDragOver, setIsTemplatesFileDragOver] = useState(false);
 
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextTarget, setContextTarget] = useState<ContextTarget>({ kind: 'root' });
   const [contextAnchor, setContextAnchor] = useState<Element | null>(null);
   const [contextHighlightKey, setContextHighlightKey] = useState<string | null>(null);
 
+  const [templateContextMenuOpen, setTemplateContextMenuOpen] = useState(false);
+  const [templateContextTarget, setTemplateContextTarget] = useState<TemplateContextTarget>({
+    kind: 'empty',
+  });
+  const [templateContextAnchor, setTemplateContextAnchor] = useState<Element | null>(null);
+  const [templateContextHighlightId, setTemplateContextHighlightId] = useState<string | null>(null);
+
   const [deleteDialogState, setDeleteDialogState] = useState<{
     target: DeleteReportConfirmTarget;
     execute: () => void;
   } | null>(null);
 
-  const [templateDialogFolderId, setTemplateDialogFolderId] = useState<string | null>(null);
-  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+  const [templatesDrawerOpen, setTemplatesDrawerOpen] = useState(false);
+  const [templatesDrawerHeight, setTemplatesDrawerHeight] = useState(TEMPLATES_DEFAULT_HEIGHT);
+  const [isResizingTemplates, setIsResizingTemplates] = useState(false);
+  const [explorerHeight, setExplorerHeight] = useState(0);
   const [saveTemplateDoc, setSaveTemplateDoc] = useState<ReportDocument | null>(null);
 
+  const explorerBodyRef = useRef<HTMLDivElement>(null);
   const treeContainerRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const templatesContainerRef = useRef<HTMLDivElement>(null);
+  const templatesScrollRef = useRef<HTMLDivElement>(null);
+  const templateFileInputRef = useRef<HTMLInputElement>(null);
   const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const templateElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    const el = explorerBodyRef.current;
+    if (!el) return;
+
+    const updateHeight = () => {
+      const measured = el.clientHeight / (uiScale || 1);
+      if (measured > 0) {
+        setExplorerHeight(measured);
+      }
+    };
+
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [uiScale, loading, loadError]);
+
+  const maxTemplatesHeight =
+    explorerHeight > 0
+      ? Math.max(
+          TEMPLATES_MIN_HEIGHT,
+          Math.min(TEMPLATES_MAX_HEIGHT, Math.floor(explorerHeight - TREE_MIN_HEIGHT))
+        )
+      : TEMPLATES_MAX_HEIGHT;
+  const effectiveTemplatesHeight = Math.max(
+    TEMPLATES_MIN_HEIGHT,
+    Math.min(templatesDrawerHeight, maxTemplatesHeight)
+  );
 
   const visibleRows = useMemo<VisibleReportRow[]>(() => {
     const foldersByParent = new Map<string | null, ReportFolder[]>();
@@ -402,6 +389,8 @@ export function ReportsExplorer() {
           key: `inline-create-doc:${parentId ?? 'root'}:${inlineAction.requestId}`,
           parentId,
           depth,
+          initialContent: inlineAction.initialContent,
+          suggestedName: inlineAction.suggestedName,
         });
       }
 
@@ -451,6 +440,65 @@ export function ReportsExplorer() {
   const activeFocusedKey =
     focusedKey && existingNodeKeysSet.has(focusedKey) ? focusedKey : storeSelectionKey;
 
+  const selectableRowOrder = useMemo(
+    () =>
+      visibleRows
+        .filter(
+          (r): r is Exclude<VisibleReportRow, { type: 'inline-create' }> =>
+            r.type !== 'inline-create'
+        )
+        .map((r) => r.key),
+    [visibleRows]
+  );
+
+  const { marqueeBox, handleContainerMouseDown, consumeSuppressedClick } =
+    useExplorerMarqueeSelection({
+      scrollContainerRef,
+      rowElementsRef,
+      rowOrder: selectableRowOrder,
+      activeSelectionKeys,
+      onApplySelection: (keys, nextAnchor, nextFocused) => {
+        setSelectedKeys(keys);
+        setFocusedKey(nextFocused);
+        anchorKeyRef.current = nextAnchor;
+        if (keys.length === 1 && keys[0]) {
+          const parsed = parseNodeKey(keys[0]);
+          if (parsed?.kind === 'folder') {
+            setSelection({ type: 'folder', folderId: parsed.id });
+          } else if (parsed?.kind === 'document') {
+            setSelection({ type: 'document', docId: parsed.id });
+          }
+        } else {
+          setSelection({ type: 'none' });
+        }
+      },
+    });
+
+  const templateOrder = useMemo(() => templates.map((t) => t.id), [templates]);
+  const existingTemplateIdSet = useMemo(() => new Set(templateOrder), [templateOrder]);
+  const effectiveSelectedTemplateIds = useMemo(
+    () => selectedTemplateIds.filter((id) => existingTemplateIdSet.has(id)),
+    [selectedTemplateIds, existingTemplateIdSet]
+  );
+  const activeFocusedTemplateId =
+    focusedTemplateId && existingTemplateIdSet.has(focusedTemplateId) ? focusedTemplateId : null;
+
+  const {
+    marqueeBox: templatesMarqueeBox,
+    handleContainerMouseDown: handleTemplatesContainerMouseDown,
+    consumeSuppressedClick: consumeTemplatesSuppressedClick,
+  } = useExplorerMarqueeSelection({
+    scrollContainerRef: templatesScrollRef,
+    rowElementsRef: templateElementsRef,
+    rowOrder: templateOrder,
+    activeSelectionKeys: effectiveSelectedTemplateIds,
+    onApplySelection: (keys, nextAnchor, nextFocused) => {
+      setSelectedTemplateIds(keys);
+      setFocusedTemplateId(nextFocused);
+      templateAnchorRef.current = nextAnchor;
+    },
+  });
+
   const selectSingleNode = (nodeKey: string) => {
     const parsed = parseNodeKey(nodeKey);
     if (!parsed) return;
@@ -477,10 +525,9 @@ export function ReportsExplorer() {
     row: Exclude<VisibleReportRow, { type: 'inline-create' }>,
     event: MouseEvent<HTMLDivElement>
   ) => {
+    if (consumeSuppressedClick()) return;
     treeContainerRef.current?.focus({ preventScroll: true });
-    const selectableOrder = visibleRows
-      .filter((r): r is Exclude<VisibleReportRow, { type: 'inline-create' }> => r.type !== 'inline-create')
-      .map((r) => r.key);
+    const selectableOrder = selectableRowOrder;
 
     if (event.shiftKey && anchorKeyRef.current) {
       const anchorIdx = selectableOrder.indexOf(anchorKeyRef.current);
@@ -777,6 +824,22 @@ export function ReportsExplorer() {
       return;
     }
 
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      const allKeys = selectableRows.map((r) => r.key);
+      setSelectedKeys(allKeys);
+      setFocusedKey(allKeys[allKeys.length - 1] ?? null);
+      anchorKeyRef.current = allKeys[0] ?? null;
+      if (allKeys.length === 1 && allKeys[0]) {
+        const parsed = parseNodeKey(allKeys[0]);
+        if (parsed?.kind === 'folder') setSelection({ type: 'folder', folderId: parsed.id });
+        else if (parsed?.kind === 'document') setSelection({ type: 'document', docId: parsed.id });
+      } else {
+        setSelection({ type: 'none' });
+      }
+      return;
+    }
+
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault();
       const targetKey = activeFocusedKey ?? null;
@@ -815,6 +878,9 @@ export function ReportsExplorer() {
     });
   };
 
+  const isExternalFileDrag = (event: DragEvent<HTMLElement>): boolean =>
+    Array.from(event.dataTransfer.types).includes('Files');
+
   const handleDropToTarget = (
     event: DragEvent<HTMLElement>,
     targetFolderId: string | null
@@ -822,6 +888,35 @@ export function ReportsExplorer() {
     event.preventDefault();
     event.stopPropagation();
     setDropTargetId(null);
+    clearWorkspaceDragData();
+
+    if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      void importDocumentFiles(Array.from(event.dataTransfer.files), targetFolderId);
+      setDraggedNodes([]);
+      setDraggedTemplates([]);
+      return;
+    }
+
+    if (draggedTemplates.length > 0) {
+      const dropped = [...draggedTemplates];
+      setDraggedTemplates([]);
+      if (dropped.length === 1 && dropped[0]) {
+        const tpl = dropped[0];
+        startInlineCreateDocument(targetFolderId, {
+          initialContent: tpl.content,
+          suggestedName: `${tpl.name.replace(/\s+/g, '_')}.md`,
+        });
+      } else {
+        for (const tpl of dropped) {
+          void createDocument(
+            `${tpl.name.replace(/\s+/g, '_')}.md`,
+            targetFolderId,
+            tpl.content
+          );
+        }
+      }
+      return;
+    }
 
     if (draggedNodes.length > 0 && canDropInternalToFolder(targetFolderId)) {
       void batchMoveNodes(draggedNodes, targetFolderId);
@@ -843,8 +938,38 @@ export function ReportsExplorer() {
     } else {
       nodesToDrag = [{ kind, id }];
     }
-    event.dataTransfer.effectAllowed = 'move';
+
+    const docIds: string[] = [];
+    const seenDocIds = new Set<string>();
+    const pushDocId = (docId: string) => {
+      if (!seenDocIds.has(docId)) {
+        seenDocIds.add(docId);
+        docIds.push(docId);
+      }
+    };
+    for (const node of nodesToDrag) {
+      if (node.kind === 'document') {
+        pushDocId(node.id);
+      } else {
+        const subtreeFolderIds = collectFolderDescendantIds(node.id, folders);
+        for (const d of documents) {
+          if (d.folderId && subtreeFolderIds.has(d.folderId)) {
+            pushDocId(d.id);
+          }
+        }
+      }
+    }
+
+    event.dataTransfer.effectAllowed = 'copyMove';
     event.dataTransfer.setData('text/plain', key);
+    if (docIds.length > 0) {
+      writeWorkspaceDragData(event, {
+        section: 'reports',
+        kind: 'documents',
+        docIds,
+      });
+    }
+    setDraggedTemplates([]);
     setDraggedNodes(nodesToDrag);
   };
 
@@ -867,36 +992,117 @@ export function ReportsExplorer() {
   const hasAnyReports =
     folders.length > 0 || documents.length > 0 || Boolean(inlineAction);
 
+  const buildOrderedFolderTargets = (excludedFolderIds: Set<string>) => {
+    const byParent = new Map<string | null, ReportFolder[]>();
+    for (const f of folders) {
+      if (excludedFolderIds.has(f.id)) continue;
+      const list = byParent.get(f.parentId) ?? [];
+      list.push(f);
+      byParent.set(f.parentId, list);
+    }
+    for (const list of byParent.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    }
+    const ordered: Array<{ folder: ReportFolder; depth: number }> = [];
+    const walk = (parentId: string | null, depth: number) => {
+      for (const f of byParent.get(parentId) ?? []) {
+        ordered.push({ folder: f, depth });
+        walk(f.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return ordered;
+  };
+
+  const renderMultiSelectionMenuItems = (keys: string[]) => {
+    const parsedRefs = keys
+      .map((k) => parseNodeKey(k))
+      .filter((parsed): parsed is BatchReportTreeNodeRef => parsed !== null);
+
+    const excludedFolderIds = new Set<string>();
+    const selectedDocs: ReportDocument[] = [];
+    for (const ref of parsedRefs) {
+      if (ref.kind === 'folder') {
+        for (const id of collectFolderDescendantIds(ref.id, folders)) {
+          excludedFolderIds.add(id);
+        }
+      } else {
+        const doc = documents.find((d) => d.id === ref.id);
+        if (doc) selectedDocs.push(doc);
+      }
+    }
+
+    const folderTargets = buildOrderedFolderTargets(excludedFolderIds);
+    const hasMovableToRoot = parsedRefs.some((ref) => {
+      if (ref.kind === 'folder') {
+        return folders.find((f) => f.id === ref.id)?.parentId !== null;
+      }
+      return documents.find((d) => d.id === ref.id)?.folderId !== null;
+    });
+
+    return (
+      <>
+        <ContextMenuLabel>Выбрано: {keys.length}</ContextMenuLabel>
+        {selectedDocs.length > 0 && (
+          <ContextMenuItem
+            icon={<FileText />}
+            onClick={() => openDocumentTabs(selectedDocs.map((d) => d.id))}
+          >
+            Открыть во вкладках ({selectedDocs.length})
+          </ContextMenuItem>
+        )}
+        {parsedRefs.length > 0 && (
+          <ContextMenuSubmenu label="Переместить в…" icon={<FolderInput />}>
+            <ContextMenuItem
+              disabled={!hasMovableToRoot}
+              icon={<Folder />}
+              onClick={() => void batchMoveNodes(parsedRefs, null)}
+            >
+              Корень проекта
+            </ContextMenuItem>
+            {folderTargets.length > 0 && <ContextMenuSeparator />}
+            {folderTargets.map(({ folder, depth }) => (
+              <ContextMenuItem
+                key={folder.id}
+                icon={<Folder />}
+                onClick={() => void batchMoveNodes(parsedRefs, folder.id)}
+              >
+                <span style={{ paddingLeft: `${depth * 0.625}rem` }}>{folder.name}</span>
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubmenu>
+        )}
+        {selectedDocs.length > 0 && (
+          <ContextMenuItem
+            icon={<Download />}
+            onClick={() => {
+              for (const doc of selectedDocs) {
+                downloadReportMarkdown(doc.name, draftContentByDocId[doc.id] ?? doc.content);
+              }
+            }}
+          >
+            Скачать (.md) ({selectedDocs.length})
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem icon={<X />} onClick={() => clearTreeSelection()}>
+          Снять выделение
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          destructive
+          icon={<Trash2 />}
+          shortcut="Del"
+          onClick={() => requestDeleteForKeys(keys)}
+        >
+          Удалить выбранные ({keys.length})
+        </ContextMenuItem>
+      </>
+    );
+  };
+
   const renderContextMenuContent = () => {
     if (contextTarget.kind === 'multi') {
-      const movableCount = contextTarget.keys.filter((k) => parseNodeKey(k) !== null).length;
-
-      return (
-        <>
-          <ContextMenuLabel>Выбрано: {contextTarget.keys.length}</ContextMenuLabel>
-          {movableCount > 0 && (
-            <ContextMenuItem
-              disabled
-              icon={<Folder />}
-              title="Перетащите выделенные элементы на нужную папку в дереве"
-            >
-              Переместить в папку (drag-and-drop)
-            </ContextMenuItem>
-          )}
-          <ContextMenuItem icon={<X />} onClick={() => clearTreeSelection()}>
-            Снять выделение
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            destructive
-            icon={<Trash2 />}
-            shortcut="Del"
-            onClick={() => requestDeleteForKeys(contextTarget.keys)}
-          >
-            Удалить выбранные ({contextTarget.keys.length})
-          </ContextMenuItem>
-        </>
-      );
+      return renderMultiSelectionMenuItems(contextTarget.keys);
     }
 
     if (contextTarget.kind === 'folder') {
@@ -916,15 +1122,6 @@ export function ReportsExplorer() {
             onClick={() => startInlineCreateDocument(folder.id)}
           >
             Новый документ здесь
-          </ContextMenuItem>
-          <ContextMenuItem
-            icon={<LayoutTemplate />}
-            onClick={() => {
-              setTemplateDialogFolderId(folder.id);
-              setTemplateDialogOpen(true);
-            }}
-          >
-            Из шаблона сюда…
           </ContextMenuItem>
           <ContextMenuItem
             icon={<FolderPlus />}
@@ -979,6 +1176,14 @@ export function ReportsExplorer() {
           >
             Сохранить как шаблон
           </ContextMenuItem>
+          <ContextMenuItem
+            icon={<Download />}
+            onClick={() =>
+              downloadReportMarkdown(doc.name, draftContentByDocId[doc.id] ?? doc.content)
+            }
+          >
+            Скачать (.md)
+          </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem
             destructive
@@ -994,20 +1199,17 @@ export function ReportsExplorer() {
 
     return (
       <>
+        {activeSelectionKeys.length > 1 && (
+          <>
+            {renderMultiSelectionMenuItems(activeSelectionKeys)}
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuItem
           icon={<FilePlus2 />}
           onClick={() => startInlineCreateDocument(null)}
         >
           Новый документ
-        </ContextMenuItem>
-        <ContextMenuItem
-          icon={<LayoutTemplate />}
-          onClick={() => {
-            setTemplateDialogFolderId(null);
-            setTemplateDialogOpen(true);
-          }}
-        >
-          Из шаблона…
         </ContextMenuItem>
         <ContextMenuItem
           icon={<FolderPlus />}
@@ -1019,8 +1221,322 @@ export function ReportsExplorer() {
     );
   };
 
-  return (
+  const requestDeleteTemplates = (templateIds: string[]) => {
+    const validIds = templateIds.filter((id) => existingTemplateIdSet.has(id));
+    if (validIds.length === 0) return;
+    if (validIds.length === 1) {
+      void deleteTemplate(validIds[0]!);
+      setSelectedTemplateIds((prev) => prev.filter((id) => id !== validIds[0]));
+      return;
+    }
+    setDeleteDialogState({
+      target: { kind: 'templates', count: validIds.length },
+      execute: () => {
+        void deleteTemplates(validIds);
+        setSelectedTemplateIds([]);
+        setFocusedTemplateId(null);
+        templateAnchorRef.current = null;
+      },
+    });
+  };
+
+  const createDocumentsFromTemplates = (list: ReportTemplate[], targetFolderId: string | null = null) => {
+    if (list.length === 0) return;
+    if (list.length === 1 && list[0]) {
+      startInlineCreateDocument(targetFolderId, {
+        initialContent: list[0].content,
+        suggestedName: `${list[0].name.replace(/\s+/g, '_')}.md`,
+      });
+      return;
+    }
+    for (const tpl of list) {
+      void createDocument(
+        `${tpl.name.replace(/\s+/g, '_')}.md`,
+        targetFolderId,
+        tpl.content
+      );
+    }
+  };
+
+  const prepareTemplateContext = (templateId: string | null, anchorEl: Element | null) => {
+    setTemplateContextHighlightId(templateId);
+    setTemplateContextAnchor(anchorEl);
+    if (!templateId) {
+      setTemplateContextTarget({ kind: 'empty' });
+      return;
+    }
+    if (
+      effectiveSelectedTemplateIds.length > 1 &&
+      effectiveSelectedTemplateIds.includes(templateId)
+    ) {
+      const tplMap = new Map(templates.map((t) => [t.id, t]));
+      const selectedList = effectiveSelectedTemplateIds
+        .map((id) => tplMap.get(id))
+        .filter((t): t is ReportTemplate => Boolean(t));
+      if (selectedList.length > 1) {
+        setTemplateContextTarget({ kind: 'multi', templates: selectedList });
+        return;
+      }
+    }
+    const single = templates.find((t) => t.id === templateId);
+    setTemplateContextTarget(single ? { kind: 'single', template: single } : { kind: 'empty' });
+  };
+
+  const handleTemplateClick = (tpl: ReportTemplate, event: MouseEvent<HTMLDivElement>) => {
+    if (consumeTemplatesSuppressedClick()) return;
+    templatesContainerRef.current?.focus({ preventScroll: true });
+
+    if (event.shiftKey && templateAnchorRef.current) {
+      const anchorIdx = templateOrder.indexOf(templateAnchorRef.current);
+      const targetIdx = templateOrder.indexOf(tpl.id);
+      if (anchorIdx >= 0 && targetIdx >= 0) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        setSelectedTemplateIds(templateOrder.slice(start, end + 1));
+        setFocusedTemplateId(tpl.id);
+        return;
+      }
+    }
+
+    if (event.ctrlKey || event.metaKey) {
+      const exists = effectiveSelectedTemplateIds.includes(tpl.id);
+      const next = exists
+        ? effectiveSelectedTemplateIds.filter((id) => id !== tpl.id)
+        : [...effectiveSelectedTemplateIds, tpl.id];
+      setSelectedTemplateIds(next);
+      setFocusedTemplateId(tpl.id);
+      templateAnchorRef.current = tpl.id;
+      return;
+    }
+
+    setSelectedTemplateIds([tpl.id]);
+    setFocusedTemplateId(tpl.id);
+    templateAnchorRef.current = tpl.id;
+    createDocumentsFromTemplates([tpl], null);
+  };
+
+  const handleTemplatesKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (templates.length === 0) return;
+
+    const currentIdx = activeFocusedTemplateId
+      ? templateOrder.indexOf(activeFocusedTemplateId)
+      : -1;
+    const currentTpl = currentIdx >= 0 ? templates[currentIdx] : undefined;
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      const nextIdx = currentIdx < 0 ? 0 : Math.min(templates.length - 1, currentIdx + 1);
+      const nextTpl = templates[nextIdx];
+      if (!nextTpl) return;
+      if (event.shiftKey && templateAnchorRef.current) {
+        const anchorIdx = templateOrder.indexOf(templateAnchorRef.current);
+        if (anchorIdx >= 0) {
+          const start = Math.min(anchorIdx, nextIdx);
+          const end = Math.max(anchorIdx, nextIdx);
+          setSelectedTemplateIds(templateOrder.slice(start, end + 1));
+          setFocusedTemplateId(nextTpl.id);
+          return;
+        }
+      }
+      setSelectedTemplateIds([nextTpl.id]);
+      setFocusedTemplateId(nextTpl.id);
+      templateAnchorRef.current = nextTpl.id;
+      templateElementsRef.current.get(nextTpl.id)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      const prevIdx = currentIdx < 0 ? templates.length - 1 : Math.max(0, currentIdx - 1);
+      const prevTpl = templates[prevIdx];
+      if (!prevTpl) return;
+      if (event.shiftKey && templateAnchorRef.current) {
+        const anchorIdx = templateOrder.indexOf(templateAnchorRef.current);
+        if (anchorIdx >= 0) {
+          const start = Math.min(anchorIdx, prevIdx);
+          const end = Math.max(anchorIdx, prevIdx);
+          setSelectedTemplateIds(templateOrder.slice(start, end + 1));
+          setFocusedTemplateId(prevTpl.id);
+          return;
+        }
+      }
+      setSelectedTemplateIds([prevTpl.id]);
+      setFocusedTemplateId(prevTpl.id);
+      templateAnchorRef.current = prevTpl.id;
+      templateElementsRef.current.get(prevTpl.id)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+
+    if ((event.key === 'Enter' || event.key === ' ') && currentTpl) {
+      event.preventDefault();
+      createDocumentsFromTemplates([currentTpl], null);
+      return;
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const targetIds =
+        effectiveSelectedTemplateIds.length > 0
+          ? effectiveSelectedTemplateIds
+          : activeFocusedTemplateId
+            ? [activeFocusedTemplateId]
+            : [];
+      if (targetIds.length > 0) {
+        event.preventDefault();
+        requestDeleteTemplates(targetIds);
+      }
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      if (templateContextMenuOpen) {
+        setTemplateContextMenuOpen(false);
+        return;
+      }
+      if (effectiveSelectedTemplateIds.length > 0) {
+        event.preventDefault();
+        setSelectedTemplateIds([]);
+      }
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      setSelectedTemplateIds(templateOrder);
+      setFocusedTemplateId(templateOrder[templateOrder.length - 1] ?? null);
+      templateAnchorRef.current = templateOrder[0] ?? null;
+      return;
+    }
+
+    if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+      event.preventDefault();
+      const targetId = activeFocusedTemplateId ?? null;
+      const anchorEl = targetId
+        ? templateElementsRef.current.get(targetId) ?? templatesContainerRef.current
+        : templatesContainerRef.current;
+      prepareTemplateContext(targetId, anchorEl);
+      setTemplateContextMenuOpen(true);
+    }
+  };
+
+  const startTemplateDrag = (event: DragEvent<HTMLElement>, tpl: ReportTemplate) => {
+    const tplMap = new Map(templates.map((t) => [t.id, t]));
+    const draggedList =
+      effectiveSelectedTemplateIds.length > 1 && effectiveSelectedTemplateIds.includes(tpl.id)
+        ? effectiveSelectedTemplateIds
+            .map((id) => tplMap.get(id))
+            .filter((t): t is ReportTemplate => Boolean(t))
+        : [tpl];
+
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('text/plain', tpl.name);
+    clearWorkspaceDragData();
+    setDraggedNodes([]);
+    setDraggedTemplates(draggedList);
+  };
+
+  const renderTemplateMultiItems = (selectedList: ReportTemplate[]) => (
     <>
+      <ContextMenuLabel>Выбрано шаблонов: {selectedList.length}</ContextMenuLabel>
+      <ContextMenuItem
+        icon={<FilePlus2 />}
+        onClick={() => createDocumentsFromTemplates(selectedList, null)}
+      >
+        Создать документы ({selectedList.length})
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Download />}
+        onClick={() => {
+          for (const tpl of selectedList) {
+            downloadReportMarkdown(toTemplateDownloadName(tpl.name), tpl.content);
+          }
+        }}
+      >
+        Скачать (.md) ({selectedList.length})
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<X />}
+        onClick={() => {
+          setSelectedTemplateIds([]);
+          setFocusedTemplateId(null);
+          templateAnchorRef.current = null;
+        }}
+      >
+        Снять выделение
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        destructive
+        icon={<Trash2 />}
+        shortcut="Del"
+        onClick={() => requestDeleteTemplates(selectedList.map((t) => t.id))}
+      >
+        Удалить выбранные ({selectedList.length})
+      </ContextMenuItem>
+    </>
+  );
+
+  const renderTemplateContextMenuContent = () => {
+    if (templateContextTarget.kind === 'multi') {
+      return renderTemplateMultiItems(templateContextTarget.templates);
+    }
+
+    if (templateContextTarget.kind === 'single') {
+      const { template } = templateContextTarget;
+      return (
+        <>
+          <ContextMenuItem
+            icon={<FilePlus2 />}
+            shortcut="Enter"
+            onClick={() => createDocumentsFromTemplates([template], null)}
+          >
+            Создать документ
+          </ContextMenuItem>
+          <ContextMenuItem
+            icon={<Download />}
+            onClick={() =>
+              downloadReportMarkdown(toTemplateDownloadName(template.name), template.content)
+            }
+          >
+            Скачать (.md)
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            destructive
+            icon={<Trash2 />}
+            shortcut="Del"
+            onClick={() => requestDeleteTemplates([template.id])}
+          >
+            Удалить
+          </ContextMenuItem>
+        </>
+      );
+    }
+
+    const tplMap = new Map(templates.map((t) => [t.id, t]));
+    const multiList = effectiveSelectedTemplateIds
+      .map((id) => tplMap.get(id))
+      .filter((t): t is ReportTemplate => Boolean(t));
+
+    return (
+      <>
+        {multiList.length > 1 && (
+          <>
+            {renderTemplateMultiItems(multiList)}
+            <ContextMenuSeparator />
+          </>
+        )}
+        <ContextMenuItem
+          icon={<Upload />}
+          onClick={() => templateFileInputRef.current?.click()}
+        >
+          Импортировать шаблоны…
+        </ContextMenuItem>
+      </>
+    );
+  };
+
+  return (
+    <div ref={explorerBodyRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ControlledContextMenu
         open={contextMenuOpen}
         onOpenChange={(open) => {
@@ -1048,8 +1564,15 @@ export function ReportsExplorer() {
             onContextMenu={handleTreeContextMenu}
             onTouchStart={handleTreeTouchStart}
             onDragOver={(event) => {
-              event.preventDefault();
-              if (canDropInternalToFolder(null)) {
+              const isExternal = isExternalFileDrag(event);
+              if (
+                isExternal ||
+                canDropInternalToFolder(null) ||
+                draggedTemplates.length > 0
+              ) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect =
+                  isExternal || draggedTemplates.length > 0 ? 'copy' : 'move';
                 setDropTargetId('__root__');
               }
             }}
@@ -1073,7 +1596,7 @@ export function ReportsExplorer() {
                   Документы не добавлены
                 </div>
                 <p className="mt-1 text-[0.6875rem] leading-relaxed text-text-secondary">
-                  Создайте пустой Markdown-документ или используйте встроенный шаблон.
+                  Создайте пустой Markdown-документ или выберите готовый шаблон ниже.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                   <Button
@@ -1083,27 +1606,32 @@ export function ReportsExplorer() {
                   >
                     Новый документ
                   </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setTemplateDialogFolderId(null);
-                      setTemplateDialogOpen(true);
-                    }}
-                  >
-                    Из шаблона
-                  </Button>
                 </div>
               </div>
             ) : (
               <div
+                ref={scrollContainerRef}
+                onMouseDown={handleContainerMouseDown}
                 onClick={(event) => {
+                  if (consumeSuppressedClick()) return;
                   if (event.target === event.currentTarget) {
                     clearTreeSelection();
                   }
                 }}
-                className="min-h-0 flex-1 overflow-y-auto py-1"
+                className="relative min-h-0 flex-1 overflow-y-auto pt-1 pb-12"
               >
+                {marqueeBox && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: `${marqueeBox.left}px`,
+                      top: `${marqueeBox.top}px`,
+                      width: `${marqueeBox.width}px`,
+                      height: `${marqueeBox.height}px`,
+                    }}
+                    className="pointer-events-none absolute z-20 rounded-[2px] border border-accent bg-accent/15"
+                  />
+                )}
                 {visibleRows.map((row) => {
                   const indentGuides =
                     row.depth > 0
@@ -1132,7 +1660,11 @@ export function ReportsExplorer() {
                           <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
                         )}
                         <InlineNameInput
-                          initialValue={row.mode === 'folder' ? '' : 'Новый_документ.md'}
+                          initialValue={
+                            row.mode === 'folder'
+                              ? ''
+                              : (row.suggestedName ?? 'Новый_документ.md')
+                          }
                           placeholder={row.mode === 'folder' ? 'Название папки' : 'Имя документа.md'}
                           selectStemOnly={row.mode === 'document'}
                           ariaLabel={
@@ -1148,7 +1680,7 @@ export function ReportsExplorer() {
                             if (row.mode === 'folder') {
                               void createFolder(val, row.parentId);
                             } else {
-                              void createDocument(val, row.parentId);
+                              void createDocument(val, row.parentId, row.initialContent);
                             }
                           }}
                           onCancel={() => clearInlineAction()}
@@ -1170,6 +1702,8 @@ export function ReportsExplorer() {
                     const isDropTarget = dropTargetId === folder.id;
                     const isActiveRow = isDropTarget || isSelected;
 
+                    const isMultiSelected = activeSelectionKeys.length > 1 && isSelected;
+
                     return (
                       <div
                         key={row.key}
@@ -1181,16 +1715,24 @@ export function ReportsExplorer() {
                         aria-expanded={isExpanded}
                         aria-selected={isSelected}
                         data-node-key={row.key}
-                        draggable={!isRenaming}
+                        draggable={!isRenaming && isMultiSelected}
                         onDragStart={(e) => startInternalDrag(e, 'folder', folder.id)}
                         onDragEnd={() => {
+                          clearWorkspaceDragData();
                           setDraggedNodes([]);
                           setDropTargetId(null);
                         }}
                         onDragOver={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (canDropInternalToFolder(folder.id)) {
+                          const isExternal = isExternalFileDrag(e);
+                          if (
+                            isExternal ||
+                            canDropInternalToFolder(folder.id) ||
+                            draggedTemplates.length > 0
+                          ) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect =
+                              isExternal || draggedTemplates.length > 0 ? 'copy' : 'move';
                             setDropTargetId(folder.id);
                           } else {
                             setDropTargetId(null);
@@ -1210,13 +1752,15 @@ export function ReportsExplorer() {
                         title={folder.name}
                         className={cn(
                           'relative flex h-7 cursor-pointer items-center gap-1.5 pr-2',
-                          isActiveRow
-                            ? 'bg-surface text-text-primary'
-                            : isKeyboardFocused
-                              ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
-                              : isContextTargeted
-                                ? 'bg-surface/50 text-text-primary'
-                                : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                          isMultiSelected
+                            ? 'bg-accent-subtle text-text-bright'
+                            : isActiveRow
+                              ? 'bg-surface text-text-primary'
+                              : isKeyboardFocused
+                                ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                                : isContextTargeted
+                                  ? 'bg-surface/50 text-text-primary'
+                                  : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
                         )}
                       >
                         {indentGuides}
@@ -1237,30 +1781,56 @@ export function ReportsExplorer() {
                           )}
                         </button>
 
-                        {isExpanded ? (
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        )}
+                        <div
+                          data-row-drag-handle="true"
+                          draggable={!isRenaming}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                            if (rowEl && e.dataTransfer.setDragImage) {
+                              e.dataTransfer.setDragImage(rowEl, 16, 14);
+                            }
+                            startInternalDrag(e, 'folder', folder.id);
+                          }}
+                          onDragEnd={() => {
+                            clearWorkspaceDragData();
+                            setDraggedNodes([]);
+                            setDropTargetId(null);
+                          }}
+                          className={cn(
+                            'flex min-w-0 items-center gap-1.5',
+                            isRenaming ? 'flex-1' : 'max-w-full'
+                          )}
+                        >
+                          {isExpanded ? (
+                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          ) : (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          )}
 
-                        {isRenaming ? (
-                          <InlineNameInput
-                            initialValue={folder.name}
-                            placeholder="Название папки"
-                            ariaLabel={`Переименовать папку ${folder.name}`}
-                            validate={validateReportFolderName}
-                            onCommit={(nextName) => {
-                              clearInlineAction();
-                              if (nextName !== folder.name) {
-                                void renameFolder(folder.id, nextName);
-                              }
-                            }}
-                            onCancel={() => clearInlineAction()}
-                          />
-                        ) : (
-                          <span className="min-w-0 flex-1 truncate text-xs">
-                            {folder.name}
-                          </span>
+                          {isRenaming ? (
+                            <InlineNameInput
+                              initialValue={folder.name}
+                              placeholder="Название папки"
+                              ariaLabel={`Переименовать папку ${folder.name}`}
+                              validate={validateReportFolderName}
+                              onCommit={(nextName) => {
+                                clearInlineAction();
+                                if (nextName !== folder.name) {
+                                  void renameFolder(folder.id, nextName);
+                                }
+                              }}
+                              onCancel={() => clearInlineAction()}
+                            />
+                          ) : (
+                            <span className="min-w-0 truncate text-xs">
+                              {folder.name}
+                            </span>
+                          )}
+                        </div>
+
+                        {!isRenaming && (
+                          <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
                         )}
                       </div>
                     );
@@ -1272,6 +1842,7 @@ export function ReportsExplorer() {
                   const isDirty = Boolean(dirtyDocIds[doc.id]);
                   const isActiveTab = activeTabId === doc.id;
                   const isHighlighted = isSelected || isActiveTab;
+                  const isMultiSelected = activeSelectionKeys.length > 1 && isSelected;
 
                   return (
                     <div
@@ -1283,16 +1854,24 @@ export function ReportsExplorer() {
                       role="treeitem"
                       aria-selected={isHighlighted}
                       data-node-key={row.key}
-                      draggable={!isRenaming}
+                      draggable={!isRenaming && isMultiSelected}
                       onDragStart={(e) => startInternalDrag(e, 'document', doc.id)}
                       onDragEnd={() => {
+                        clearWorkspaceDragData();
                         setDraggedNodes([]);
                         setDropTargetId(null);
                       }}
                       onDragOver={(e) => {
-                        if (canDropInternalToFolder(doc.folderId)) {
+                        const isExternal = isExternalFileDrag(e);
+                        if (
+                          isExternal ||
+                          canDropInternalToFolder(doc.folderId) ||
+                          draggedTemplates.length > 0
+                        ) {
                           e.preventDefault();
                           e.stopPropagation();
+                          e.dataTransfer.dropEffect =
+                            isExternal || draggedTemplates.length > 0 ? 'copy' : 'move';
                           setDropTargetId(doc.folderId ?? '__root__');
                         }
                       }}
@@ -1305,13 +1884,15 @@ export function ReportsExplorer() {
                       title={isDirty ? `${doc.name} (есть несохранённые изменения)` : doc.name}
                       className={cn(
                         'relative flex h-7 cursor-pointer items-center gap-1.5 pr-2',
-                        isHighlighted
-                          ? 'bg-surface text-text-primary'
-                          : isKeyboardFocused
-                            ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
-                            : isContextTargeted
-                              ? 'bg-surface/50 text-text-primary'
-                              : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                        isMultiSelected
+                          ? 'bg-accent-subtle text-text-bright'
+                          : isHighlighted
+                            ? 'bg-surface text-text-primary'
+                            : isKeyboardFocused
+                              ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                              : isContextTargeted
+                                ? 'bg-surface/50 text-text-primary'
+                                : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
                       )}
                     >
                       {indentGuides}
@@ -1327,27 +1908,53 @@ export function ReportsExplorer() {
                         />
                       </span>
 
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                      <div
+                        data-row-drag-handle="true"
+                        draggable={!isRenaming}
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                          if (rowEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(rowEl, 16, 14);
+                          }
+                          startInternalDrag(e, 'document', doc.id);
+                        }}
+                        onDragEnd={() => {
+                          clearWorkspaceDragData();
+                          setDraggedNodes([]);
+                          setDropTargetId(null);
+                        }}
+                        className={cn(
+                          'flex min-w-0 items-center gap-1.5',
+                          isRenaming ? 'flex-1' : 'max-w-full'
+                        )}
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
 
-                      {isRenaming ? (
-                        <InlineNameInput
-                          initialValue={doc.name}
-                          placeholder="Имя документа.md"
-                          selectStemOnly
-                          ariaLabel={`Переименовать документ ${doc.name}`}
-                          validate={validateAndNormalizeReportFileName}
-                          onCommit={(nextName) => {
-                            clearInlineAction();
-                            if (nextName !== doc.name) {
-                              void renameDocument(doc.id, nextName);
-                            }
-                          }}
-                          onCancel={() => clearInlineAction()}
-                        />
-                      ) : (
-                        <span className="min-w-0 flex-1 truncate text-xs">
-                          {doc.name}
-                        </span>
+                        {isRenaming ? (
+                          <InlineNameInput
+                            initialValue={doc.name}
+                            placeholder="Имя документа.md"
+                            selectStemOnly
+                            ariaLabel={`Переименовать документ ${doc.name}`}
+                            validate={validateAndNormalizeReportFileName}
+                            onCommit={(nextName) => {
+                              clearInlineAction();
+                              if (nextName !== doc.name) {
+                                void renameDocument(doc.id, nextName);
+                              }
+                            }}
+                            onCancel={() => clearInlineAction()}
+                          />
+                        ) : (
+                          <span className="min-w-0 truncate text-xs">
+                            {doc.name}
+                          </span>
+                        )}
+                      </div>
+
+                      {!isRenaming && (
+                        <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
                       )}
                     </div>
                   );
@@ -1360,6 +1967,297 @@ export function ReportsExplorer() {
         {renderContextMenuContent()}
       </ControlledContextMenu>
 
+      {templatesDrawerOpen && (
+        <PanelSplitter
+          orientation="horizontal"
+          label="Изменить высоту панели шаблонов"
+          value={effectiveTemplatesHeight}
+          min={TEMPLATES_MIN_HEIGHT}
+          max={maxTemplatesHeight}
+          invertDelta
+          className="h-1.5 bg-panel"
+          onDraggingChange={setIsResizingTemplates}
+          onResize={(nextHeight) => {
+            const clamped = Math.max(
+              TEMPLATES_MIN_HEIGHT,
+              Math.min(maxTemplatesHeight, nextHeight)
+            );
+            setTemplatesDrawerHeight(clamped);
+          }}
+        />
+      )}
+
+      <section
+        aria-label="Шаблоны документов"
+        style={{
+          height: templatesDrawerOpen
+            ? `${effectiveTemplatesHeight / 16}rem`
+            : 'calc(2.25rem + 1px)',
+        }}
+        onDragOver={(e) => {
+          if (isExternalFileDrag(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            setIsTemplatesFileDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsTemplatesFileDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsTemplatesFileDragOver(false);
+            void importTemplateFiles(Array.from(e.dataTransfer.files)).then((count) => {
+              if (count > 0) setTemplatesDrawerOpen(true);
+            });
+          }
+        }}
+        className={cn(
+          'relative flex shrink-0 flex-col border-t border-border-subtle bg-panel-subtle select-none',
+          !isResizingTemplates && 'transition-[height] duration-200 ease-[var(--ease-standard)]',
+          isTemplatesFileDragOver && 'ring-1 ring-inset ring-accent bg-accent-subtle/15'
+        )}
+      >
+        <div className="flex h-9 w-full shrink-0 items-center justify-between gap-1 px-3 transition-colors hover:bg-surface/45">
+          <button
+            type="button"
+            aria-expanded={templatesDrawerOpen}
+            onClick={() => setTemplatesDrawerOpen((open) => !open)}
+            className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left outline-none"
+          >
+            <span className="truncate text-[0.6875rem] tracking-wide text-text-secondary uppercase">
+              Шаблоны документов
+            </span>
+            <span className="shrink-0 font-mono text-[0.6875rem] tabular-nums text-text-muted">
+              {templates.length}
+            </span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              size="xs"
+              variant="ghost"
+              label="Импортировать шаблон"
+              icon={<Upload className="h-3 w-3" />}
+              onClick={() => templateFileInputRef.current?.click()}
+            />
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={templatesDrawerOpen ? 'Свернуть шаблоны' : 'Развернуть шаблоны'}
+              onClick={() => setTemplatesDrawerOpen((open) => !open)}
+              className="flex h-6 w-5 cursor-pointer items-center justify-center text-text-secondary hover:text-text-primary"
+            >
+              <ChevronUp
+                className={cn(
+                  'h-3.5 w-3.5 shrink-0 transition-transform duration-200',
+                  templatesDrawerOpen && 'rotate-180'
+                )}
+              />
+            </button>
+          </div>
+          <input
+            ref={templateFileInputRef}
+            type="file"
+            multiple
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              if (files.length > 0) {
+                void importTemplateFiles(files).then((count) => {
+                  if (count > 0) setTemplatesDrawerOpen(true);
+                });
+              }
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        <div
+          aria-hidden={!templatesDrawerOpen}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <ControlledContextMenu
+            open={templateContextMenuOpen}
+            onOpenChange={(open) => {
+              setTemplateContextMenuOpen(open);
+              if (!open) {
+                setTemplateContextAnchor(null);
+                setTemplateContextHighlightId(null);
+              }
+            }}
+            anchor={templateContextAnchor}
+            trigger={
+              <div
+                ref={templatesContainerRef}
+                tabIndex={templatesDrawerOpen ? 0 : -1}
+                role="listbox"
+                aria-multiselectable="true"
+                aria-label="Список шаблонов документов"
+                onFocus={() => setIsTemplatesFocused(true)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setIsTemplatesFocused(false);
+                  }
+                }}
+                onKeyDown={handleTemplatesKeyDown}
+                onContextMenu={(event) => {
+                  const targetEl = event.target instanceof Element ? event.target : null;
+                  const rowEl = targetEl?.closest<HTMLElement>('[data-node-key]');
+                  prepareTemplateContext(rowEl?.dataset.nodeKey ?? null, null);
+                }}
+                onTouchStart={(event) => {
+                  const targetEl = event.target instanceof Element ? event.target : null;
+                  const rowEl = targetEl?.closest<HTMLElement>('[data-node-key]');
+                  prepareTemplateContext(rowEl?.dataset.nodeKey ?? null, null);
+                }}
+                className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border-subtle bg-panel outline-none"
+              >
+                <div
+                  ref={templatesScrollRef}
+                  onMouseDown={handleTemplatesContainerMouseDown}
+                  onClick={(event) => {
+                    if (consumeTemplatesSuppressedClick()) return;
+                    if (event.target === event.currentTarget) {
+                      setSelectedTemplateIds([]);
+                      setFocusedTemplateId(null);
+                      templateAnchorRef.current = null;
+                    }
+                  }}
+                  className="relative min-h-0 flex-1 overflow-y-auto py-1"
+                >
+                  {templatesMarqueeBox && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        left: `${templatesMarqueeBox.left}px`,
+                        top: `${templatesMarqueeBox.top}px`,
+                        width: `${templatesMarqueeBox.width}px`,
+                        height: `${templatesMarqueeBox.height}px`,
+                      }}
+                      className="pointer-events-none absolute z-20 rounded-[2px] border border-accent bg-accent/15"
+                    />
+                  )}
+                  {templates.length === 0 ? (
+                    <div className="px-3 py-3 text-center text-[0.6875rem] text-text-muted">
+                      Шаблоны отсутствуют
+                    </div>
+                  ) : (
+                    templates.map((tpl) => {
+                      const isSelected = effectiveSelectedTemplateIds.includes(tpl.id);
+                      const isMultiSelected =
+                        effectiveSelectedTemplateIds.length > 1 && isSelected;
+                      const isKeyboardFocused =
+                        isTemplatesFocused &&
+                        !templateContextMenuOpen &&
+                        activeFocusedTemplateId === tpl.id;
+                      const isContextTargeted =
+                        templateContextMenuOpen && templateContextHighlightId === tpl.id;
+
+                      return (
+                        <div
+                          key={tpl.id}
+                          ref={(el) => {
+                            if (el) templateElementsRef.current.set(tpl.id, el);
+                            else templateElementsRef.current.delete(tpl.id);
+                          }}
+                          role="option"
+                          aria-selected={isSelected}
+                          data-node-key={tpl.id}
+                          draggable={isMultiSelected}
+                          title={tpl.description ? `${tpl.name} — ${tpl.description}` : tpl.name}
+                          onDragStart={(e) => startTemplateDrag(e, tpl)}
+                          onDragEnd={() => {
+                            setDraggedTemplates([]);
+                            setDropTargetId(null);
+                          }}
+                          onClick={(e) => handleTemplateClick(tpl, e)}
+                          className={cn(
+                            'group relative flex h-7 cursor-pointer items-center gap-1.5 pl-3 pr-2',
+                            isMultiSelected
+                              ? 'bg-accent-subtle text-text-bright'
+                              : isSelected
+                                ? 'bg-surface text-text-primary'
+                                : isKeyboardFocused
+                                  ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                                  : isContextTargeted
+                                    ? 'bg-surface/50 text-text-primary'
+                                    : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                          )}
+                        >
+                          <div
+                            data-row-drag-handle="true"
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                              if (rowEl && e.dataTransfer.setDragImage) {
+                                e.dataTransfer.setDragImage(rowEl, 16, 14);
+                              }
+                              startTemplateDrag(e, tpl);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedTemplates([]);
+                              setDropTargetId(null);
+                            }}
+                            className="flex min-w-0 max-w-full items-center gap-1.5"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                            <span className="min-w-0 truncate text-xs">{tpl.name}</span>
+                          </div>
+
+                          <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
+
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                            <IconButton
+                              size="xs"
+                              variant="ghost"
+                              tabIndex={templatesDrawerOpen ? 0 : -1}
+                              label={`Скачать шаблон «${tpl.name}»`}
+                              icon={<Download className="h-3 w-3" />}
+                              onDragStart={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                downloadReportMarkdown(
+                                  toTemplateDownloadName(tpl.name),
+                                  tpl.content
+                                );
+                              }}
+                              className="h-5 w-5"
+                            />
+                            <IconButton
+                              size="xs"
+                              variant="ghost"
+                              tabIndex={templatesDrawerOpen ? 0 : -1}
+                              label={`Удалить шаблон «${tpl.name}»`}
+                              icon={<Trash2 className="h-3 w-3" />}
+                              onDragStart={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                requestDeleteTemplates([tpl.id]);
+                              }}
+                              className="h-5 w-5"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            }
+          >
+            {renderTemplateContextMenuContent()}
+          </ControlledContextMenu>
+        </div>
+      </section>
+
       <DeleteReportConfirmDialog
         target={deleteDialogState?.target ?? null}
         onOpenChange={(open) => {
@@ -1368,20 +2266,6 @@ export function ReportsExplorer() {
         onConfirm={() => {
           deleteDialogState?.execute();
           setDeleteDialogState(null);
-        }}
-      />
-
-      <CreateFromTemplateDialog
-        open={templateDialogOpen}
-        templates={templates}
-        folders={folders}
-        defaultFolderId={templateDialogFolderId}
-        onOpenChange={setTemplateDialogOpen}
-        onCreate={({ name, folderId, template }) => {
-          void createDocument(name, folderId, template.content);
-        }}
-        onDeleteCustomTemplate={(templateId) => {
-          void deleteTemplate(templateId);
         }}
       />
 
@@ -1398,6 +2282,6 @@ export function ReportsExplorer() {
           setSaveTemplateDoc(null);
         }}
       />
-    </>
+    </div>
   );
 }

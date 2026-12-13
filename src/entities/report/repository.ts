@@ -17,6 +17,7 @@ const STORE_TEMPLATES = 'templates';
 const STORE_SEEDED_PROJECTS = 'seededProjects';
 
 const UI_STATE_STORAGE_KEY = 'inventory-studio:reports-ui:v1';
+const DISMISSED_TEMPLATES_STORAGE_KEY = 'inventory-studio:reports-dismissed-templates:v1';
 
 interface StoredSeedFlagRecord {
   projectId: string;
@@ -135,6 +136,30 @@ function writeAllUiStates(states: Record<string, StoredProjectReportsUiState>): 
   }
 }
 
+function readAllDismissedBuiltInTemplates(): Record<string, string[]> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_TEMPLATES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
+
+function writeAllDismissedBuiltInTemplates(data: Record<string, string[]>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(DISMISSED_TEMPLATES_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function createDemoStarterDocument(project: Project): ReportDocument {
   const now = new Date().toISOString();
   return {
@@ -212,11 +237,13 @@ export const reportRepository = {
       getByProject<ReportTemplate>(STORE_TEMPLATES, project.id),
     ]);
 
+    const dismissedSet = new Set(readAllDismissedBuiltInTemplates()[project.id] ?? []);
+
     return {
       folders: folders.sort((a, b) => a.name.localeCompare(b.name, 'ru')),
       documents: documents.sort((a, b) => a.name.localeCompare(b.name, 'ru')),
       templates: [
-        ...BUILT_IN_REPORT_TEMPLATES,
+        ...BUILT_IN_REPORT_TEMPLATES.filter((t) => !dismissedSet.has(t.id)),
         ...customTemplates.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       ],
     };
@@ -229,6 +256,8 @@ export const reportRepository = {
       return {
         openTabs: [],
         activeTabId: null,
+        editorGroups: undefined,
+        activeGroupId: null,
         expandedFolderIds: {},
         viewMode: 'split',
       };
@@ -236,6 +265,8 @@ export const reportRepository = {
     return {
       openTabs: Array.isArray(raw.openTabs) ? raw.openTabs : [],
       activeTabId: typeof raw.activeTabId === 'string' ? raw.activeTabId : null,
+      editorGroups: Array.isArray(raw.editorGroups) ? raw.editorGroups : undefined,
+      activeGroupId: typeof raw.activeGroupId === 'string' ? raw.activeGroupId : null,
       expandedFolderIds:
         raw.expandedFolderIds && typeof raw.expandedFolderIds === 'object'
           ? raw.expandedFolderIds
@@ -390,11 +421,25 @@ export const reportRepository = {
     await transactionDone(tx);
   },
 
+  dismissBuiltInTemplate(projectId: string, templateId: string): void {
+    const all = readAllDismissedBuiltInTemplates();
+    const current = new Set(all[projectId] ?? []);
+    current.add(templateId);
+    all[projectId] = Array.from(current);
+    writeAllDismissedBuiltInTemplates(all);
+  },
+
   async deleteProjectData(projectId: string): Promise<void> {
     const allUi = readAllUiStates();
     if (projectId in allUi) {
       delete allUi[projectId];
       writeAllUiStates(allUi);
+    }
+
+    const allDismissed = readAllDismissedBuiltInTemplates();
+    if (projectId in allDismissed) {
+      delete allDismissed[projectId];
+      writeAllDismissedBuiltInTemplates(allDismissed);
     }
 
     const db = await openReportsDb();

@@ -1,12 +1,13 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type WheelEvent,
 } from 'react';
 import {
   createColumnHelper,
@@ -51,6 +52,7 @@ import {
   type SourceColumnDef,
   type SourceDataset,
   type SourceDatasetRow,
+  type SourceEditorGroup,
   type SourceFile,
 } from '@/entities/source/types';
 import {
@@ -71,6 +73,17 @@ import { IconButton } from '@/shared/ui/IconButton';
 import { Menu, MenuItem, MenuSeparator } from '@/shared/ui/Menu';
 import { Popover } from '@/shared/ui/Popover';
 import { Select } from '@/shared/ui/Select';
+import { PanelSplitter } from '@/features/workspace/PanelSplitter';
+import { TabMenu, type TabMenuItem } from '@/features/workspace/TabMenu';
+import {
+  clearWorkspaceDragData,
+  computeDropPlacement,
+  getActiveWorkspaceDrag,
+  readWorkspaceDragData,
+  writeWorkspaceDragData,
+  type DropPlacement,
+} from '@/features/workspace/workspaceDrag';
+import { WorkspaceDropOverlay } from '@/features/workspace/WorkspaceDropOverlay';
 import { useSourcesStore } from '@/store/sourcesStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
@@ -324,6 +337,7 @@ interface DatasetTableViewProps {
   autoColumnWidths: Record<string, number>;
   hiddenColumnIds: string[];
   isolateIssues: boolean;
+  isActiveGroup: boolean;
   onShowAllColumns: () => void;
   onResetIssuesFilter: () => void;
   resetColumnsSeq: number;
@@ -338,6 +352,7 @@ function DatasetTableView({
   autoColumnWidths,
   hiddenColumnIds,
   isolateIssues,
+  isActiveGroup,
   onShowAllColumns,
   onResetIssuesFilter,
   resetColumnsSeq,
@@ -564,8 +579,9 @@ function DatasetTableView({
   }, [safePageIndex]);
 
   useEffect(() => {
+    if (!isActiveGroup) return;
     setFilteredRowNumbers(displayedRows.map((r) => r.original.rowNumber));
-  }, [displayedRows, setFilteredRowNumbers]);
+  }, [isActiveGroup, displayedRows, setFilteredRowNumbers]);
 
   const pageStart = safePageIndex * pageSize;
   const pagedRows = useMemo(
@@ -1516,21 +1532,35 @@ const EMPTY_ROW_SEVERITY_MAP = new Map<number, CellIssueSeverity>();
 const EMPTY_COLUMN_SEVERITY_MAP = new Map<string, CellIssueSeverity>();
 const EMPTY_AUTO_WIDTHS: Record<string, number> = {};
 
-export function SourcesMainWorkspace() {
+const GROUP_SPLITTER_SIZE = 8;
+
+interface SourceEditorPaneProps {
+  group: SourceEditorGroup;
+  isActiveGroup: boolean;
+  canSplitSide: boolean;
+  flexWeight?: number;
+}
+
+function SourceEditorPane({
+  group,
+  isActiveGroup,
+  canSplitSide,
+  flexWeight,
+}: SourceEditorPaneProps) {
   const loading = useSourcesStore((state) => state.loading);
   const files = useSourcesStore((state) => state.files);
   const datasets = useSourcesStore((state) => state.datasets);
-  const openTabs = useSourcesStore((state) => state.openTabs);
-  const activeTabId = useSourcesStore((state) => state.activeTabId);
   const rowsCache = useSourcesStore((state) => state.rowsCache);
   const loadingDatasetIds = useSourcesStore((state) => state.loadingDatasetIds);
   const dirtyDatasetIds = useSourcesStore((state) => state.dirtyDatasetIds);
   const hiddenColumnIdsByDataset = useSourcesStore((state) => state.hiddenColumnIdsByDataset);
   const isolateIssuesByDataset = useSourcesStore((state) => state.isolateIssuesByDataset);
 
-  const selectTab = useSourcesStore((state) => state.selectTab);
-  const closeTab = useSourcesStore((state) => state.closeTab);
-  const closeOtherTabs = useSourcesStore((state) => state.closeOtherTabs);
+  const setActiveGroup = useSourcesStore((state) => state.setActiveGroup);
+  const selectTabInGroup = useSourcesStore((state) => state.selectTabInGroup);
+  const closeTabInGroup = useSourcesStore((state) => state.closeTabInGroup);
+  const closeOtherTabsInGroup = useSourcesStore((state) => state.closeOtherTabsInGroup);
+  const dropDatasetsToGroup = useSourcesStore((state) => state.dropDatasetsToGroup);
   const setColumnHidden = useSourcesStore((state) => state.setColumnHidden);
   const showAllDatasetColumns = useSourcesStore((state) => state.showAllDatasetColumns);
   const setDatasetIssuesIsolated = useSourcesStore((state) => state.setDatasetIssuesIsolated);
@@ -1540,11 +1570,15 @@ export function SourcesMainWorkspace() {
   const [resetColumnsSeq, setResetColumnsSeq] = useState(0);
   const [asyncPrepared, setAsyncPrepared] = useState<PreparedDatasetPayload | null>(null);
   const [prepProgress, setPrepProgress] = useState<PrepProgressState | null>(null);
+  const [dropPlacement, setDropPlacement] = useState<DropPlacement | null>(null);
   const [loadbarVisibility, setLoadbarVisibility] = useState<{
     key: string;
     delayed: boolean;
     primary: boolean;
   }>({ key: '', delayed: false, primary: false });
+
+  const openTabs = group.tabs;
+  const activeTabId = group.activeTabId;
 
   const activeTab: OpenSourceTab | null = useMemo(
     () => openTabs.find((t) => t.datasetId === activeTabId) ?? null,
@@ -1769,201 +1803,222 @@ export function SourcesMainWorkspace() {
 
   const isActiveDirty = Boolean(activeDataset && dirtyDatasetIds[activeDataset.id]);
 
-  const handleTabBarWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (event.deltaY !== 0) {
-      event.currentTarget.scrollLeft += event.deltaY;
-    }
-  };
+  const tabItems = useMemo<TabMenuItem[]>(
+    () =>
+      openTabs.map((tab) => {
+        const isMissing = !datasets.some((d) => d.id === tab.datasetId);
+        const isDirty = Boolean(dirtyDatasetIds[tab.datasetId]);
+        return {
+          id: tab.datasetId,
+          title: tab.title,
+          tooltip: `${tab.fileName} · ${tab.title}${isDirty ? ' (есть несохранённые изменения — Ctrl + S)' : ''}`,
+          isActive: tab.datasetId === activeTabId,
+          isDirty,
+          isMissing,
+          icon: isMissing ? (
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning-text)]" />
+          ) : (
+            <Table2 className="h-3.5 w-3.5 shrink-0 text-accent" />
+          ),
+        };
+      }),
+    [openTabs, datasets, dirtyDatasetIds, activeTabId]
+  );
 
   const activeProgressPercent =
     prepProgress && activeDataset && prepProgress.datasetId === activeDataset.id
       ? prepProgress.percent
       : 18;
 
-  return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Open datasets tab bar without visible scrollbar + right-side action buttons */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-panel-subtle">
-        <div
-          role="tablist"
-          aria-label="Открытые таблицы источников"
-          onWheel={handleTabBarWheel}
-          className="no-scrollbar flex h-full min-w-0 flex-1 items-center overflow-x-auto"
-        >
-          {openTabs.length === 0 ? (
-            <div className="px-3.5 text-xs text-text-muted">Нет открытых вкладок</div>
-          ) : (
-            openTabs.map((tab) => {
-              const isActive = tab.datasetId === activeTabId;
-              const isMissing = !datasets.some((d) => d.id === tab.datasetId);
-              const isDirty = Boolean(dirtyDatasetIds[tab.datasetId]);
+  const tabActions =
+    openTabs.length > 0 && (activeDataset || (activeTab && openTabs.length > 1)) ? (
+      <>
+        {activeDataset && (
+          <>
+            <ColumnVisibilityPopover
+              dataset={activeDataset}
+              hiddenColumnIds={hiddenColumnIds}
+              columnSeverityMap={columnSeverityMap}
+              onSetColumnHidden={(columnId, hidden) =>
+                setColumnHidden(activeDataset.id, columnId, hidden)
+              }
+              onShowAllColumns={() => showAllDatasetColumns(activeDataset.id)}
+            />
 
-              return (
-                <div
-                  key={tab.datasetId}
-                  role="presentation"
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                    }
-                  }}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      closeTab(tab.datasetId);
-                    }
-                  }}
-                  className={cn(
-                    'group flex h-9 max-w-[14.375rem] min-w-[7.5rem] shrink-0 items-center gap-1.5 border-r border-border-subtle px-2.5',
-                    isActive
-                      ? 'bg-panel text-text-primary shadow-[inset_0_-2px_0_0_var(--accent-default)]'
-                      : 'bg-panel-subtle text-text-muted hover:bg-surface/65 hover:text-text-secondary'
-                  )}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    title={`${tab.fileName} · ${tab.title}${isDirty ? ' (есть несохранённые изменения — Ctrl + S)' : ''}`}
-                    onClick={() => selectTab(tab.datasetId)}
-                    className="focus-ring flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
-                  >
-                    {isMissing ? (
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning-text)]" />
-                    ) : (
-                      <Table2 className="h-3.5 w-3.5 shrink-0 text-accent" />
-                    )}
-                    <span
-                      className={cn(
-                        'truncate text-xs',
-                        isMissing && 'line-through text-text-muted'
-                      )}
-                    >
-                      {tab.title}
-                    </span>
-                  </button>
+            <IconButton
+              size="xs"
+              variant="ghost"
+              active={isIssuesIsolated}
+              disabled={isLoadingOrPreparing}
+              label={
+                isIssuesIsolated
+                  ? 'Показать все строки и столбцы'
+                  : issueRowsCount > 0
+                    ? `Только проблемы (строк: ${issueRowsCount}, стлб: ${issueColumnsCount})`
+                    : 'Показать только строки и столбцы с проблемами'
+              }
+              aria-pressed={isIssuesIsolated}
+              tooltipSide="bottom"
+              onClick={handleToggleIsolateIssues}
+              className={cn(
+                'rounded-[var(--radius-sm)]',
+                !isIssuesIsolated && 'text-text-muted hover:text-text-primary'
+              )}
+              icon={<AlertTriangle className="h-3.5 w-3.5" />}
+            />
 
-                  <button
-                    type="button"
-                    aria-label={
-                      isDirty
-                        ? `Есть несохранённые изменения в ${tab.title} — закрыть вкладку`
-                        : `Закрыть вкладку ${tab.title}`
-                    }
-                    title={
-                      isDirty
-                        ? 'Есть несохранённые изменения (Ctrl + S) · Закрыть'
-                        : 'Закрыть вкладку'
-                    }
-                    onClick={() => closeTab(tab.datasetId)}
-                    className="focus-ring group/close flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
-                  >
-                    {isDirty ? (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="h-2 w-2 rounded-full bg-accent group-hover/close:hidden"
-                        />
-                        <X className="hidden h-3 w-3 group-hover/close:block" />
-                      </>
-                    ) : (
-                      <X className="h-3 w-3 opacity-70 group-hover:opacity-100" />
-                    )}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {openTabs.length > 0 && (
-          <div className="flex h-full shrink-0 items-center gap-1 border-l border-border-subtle/70 px-1.5">
-            {activeDataset && (
-              <>
-                <ColumnVisibilityPopover
-                  dataset={activeDataset}
-                  hiddenColumnIds={hiddenColumnIds}
-                  columnSeverityMap={columnSeverityMap}
-                  onSetColumnHidden={(columnId, hidden) =>
-                    setColumnHidden(activeDataset.id, columnId, hidden)
-                  }
-                  onShowAllColumns={() => showAllDatasetColumns(activeDataset.id)}
-                />
-
-                <IconButton
-                  size="xs"
-                  variant="ghost"
-                  active={isIssuesIsolated}
-                  disabled={isLoadingOrPreparing}
-                  label={
-                    isIssuesIsolated
-                      ? 'Показать все строки и столбцы'
-                      : issueRowsCount > 0
-                        ? `Только проблемы (строк: ${issueRowsCount}, стлб: ${issueColumnsCount})`
-                        : 'Показать только строки и столбцы с проблемами'
-                  }
-                  aria-pressed={isIssuesIsolated}
-                  tooltipSide="bottom"
-                  onClick={handleToggleIsolateIssues}
-                  className={cn(
-                    'rounded-[var(--radius-sm)]',
-                    !isIssuesIsolated && 'text-text-muted hover:text-text-primary'
-                  )}
-                  icon={<AlertTriangle className="h-3.5 w-3.5" />}
-                />
-
-                <IconButton
-                  size="xs"
-                  variant="ghost"
-                  disabled={!isActiveDirty}
-                  tooltipSide="bottom"
-                  label={
-                    isActiveDirty
-                      ? 'Сохранить изменения (Ctrl + S)'
-                      : 'Нет несохранённых изменений'
-                  }
-                  onClick={() => void saveDatasetChanges(activeDataset.id)}
-                  className="rounded-[var(--radius-sm)] text-text-muted hover:text-text-primary"
-                  icon={<Save className="h-3.5 w-3.5" />}
-                />
-              </>
-            )}
-
-            {(activeDataset || (activeTab && openTabs.length > 1)) && (
-              <Menu
-                align="end"
-                sideOffset={4}
-                className="min-w-44 p-0.5"
-                trigger={
-                  <button
-                    type="button"
-                    title="Действия со вкладками"
-                    aria-label="Действия со вкладками"
-                    className="focus-ring inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
-                  >
-                    <MoreHorizontal className="h-3.5 w-3.5" />
-                  </button>
-                }
-              >
-                {activeDataset && (
-                  <MenuItem
-                    icon={<Columns3 className="h-3.5 w-3.5" />}
-                    onClick={() => setResetColumnsSeq((s) => s + 1)}
-                  >
-                    Автоширина столбцов
-                  </MenuItem>
-                )}
-                {activeDataset && activeTab && openTabs.length > 1 && <MenuSeparator />}
-                {activeTab && openTabs.length > 1 && (
-                  <MenuItem onClick={() => closeOtherTabs(activeTab.datasetId)}>
-                    Закрыть остальные
-                  </MenuItem>
-                )}
-              </Menu>
-            )}
-          </div>
+            <IconButton
+              size="xs"
+              variant="ghost"
+              disabled={!isActiveDirty}
+              tooltipSide="bottom"
+              label={
+                isActiveDirty
+                  ? 'Сохранить изменения (Ctrl + S)'
+                  : 'Нет несохранённых изменений'
+              }
+              onClick={() => void saveDatasetChanges(activeDataset.id)}
+              className="rounded-[var(--radius-sm)] text-text-muted hover:text-text-primary"
+              icon={<Save className="h-3.5 w-3.5" />}
+            />
+          </>
         )}
-      </div>
+
+        {(activeDataset || (activeTab && openTabs.length > 1)) && (
+          <Menu
+            align="end"
+            sideOffset={4}
+            className="min-w-44 p-0.5"
+            trigger={
+              <button
+                type="button"
+                title="Действия со вкладками"
+                aria-label="Действия со вкладками"
+                className="focus-ring inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {activeDataset && (
+              <MenuItem
+                icon={<Columns3 className="h-3.5 w-3.5" />}
+                onClick={() => setResetColumnsSeq((s) => s + 1)}
+              >
+                Автоширина столбцов
+              </MenuItem>
+            )}
+            {activeDataset && activeTab && openTabs.length > 1 && <MenuSeparator />}
+            {activeTab && openTabs.length > 1 && (
+              <MenuItem onClick={() => closeOtherTabsInGroup(group.id, activeTab.datasetId)}>
+                Закрыть остальные
+              </MenuItem>
+            )}
+          </Menu>
+        )}
+      </>
+    ) : undefined;
+
+  const resolvePaneDropPlacement = (event: DragEvent<HTMLDivElement>): DropPlacement | null => {
+    const payload = getActiveWorkspaceDrag();
+    if (!payload || payload.section !== 'sources') return null;
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const allowSideSplit = openTabs.length > 0 && canSplitSide;
+    const placement = computeDropPlacement(event.clientX, rect, allowSideSplit);
+
+    if (payload.kind === 'tab' && payload.sourceGroupId === group.id) {
+      if (placement === 'center' || openTabs.length <= 1 || !canSplitSide) {
+        return null;
+      }
+    }
+
+    return placement;
+  };
+
+  const handlePaneDragOver = (event: DragEvent<HTMLDivElement>) => {
+    const placement = resolvePaneDropPlacement(event);
+    if (!placement) {
+      if (dropPlacement !== null) setDropPlacement(null);
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect =
+      getActiveWorkspaceDrag()?.kind === 'tab' ? 'move' : 'copy';
+    if (dropPlacement !== placement) {
+      setDropPlacement(placement);
+    }
+  };
+
+  const handlePaneDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDropPlacement(null);
+    }
+  };
+
+  const handlePaneDrop = (event: DragEvent<HTMLDivElement>) => {
+    const payload = readWorkspaceDragData(event);
+    const placement = resolvePaneDropPlacement(event);
+    setDropPlacement(null);
+    clearWorkspaceDragData();
+
+    if (!payload || payload.section !== 'sources' || !placement) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const datasetIds = payload.kind === 'tab' ? [payload.datasetId] : payload.datasetIds;
+    const sourceGroupId = payload.kind === 'tab' ? payload.sourceGroupId : undefined;
+    dropDatasetsToGroup(datasetIds, group.id, placement, sourceGroupId);
+  };
+
+  return (
+    <div
+      style={flexWeight !== undefined ? { flex: `${flexWeight} 1 0%` } : undefined}
+      onMouseDownCapture={() => setActiveGroup(group.id)}
+      onFocusCapture={() => setActiveGroup(group.id)}
+      className={cn(
+        'relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border-subtle bg-panel shadow-[var(--shadow-sm)]',
+        flexWeight === undefined && 'flex-1'
+      )}
+    >
+      <TabMenu
+        ariaLabel="Открытые таблицы источников"
+        items={tabItems}
+        actions={tabActions}
+        onSelect={(datasetId) => selectTabInGroup(group.id, datasetId)}
+        onClose={(datasetId) => closeTabInGroup(group.id, datasetId)}
+        onTabDragStart={(event, datasetId) => {
+          event.dataTransfer.effectAllowed = 'copyMove';
+          event.dataTransfer.setData('text/plain', datasetId);
+          writeWorkspaceDragData(event, {
+            section: 'sources',
+            kind: 'tab',
+            datasetId,
+            sourceGroupId: group.id,
+          });
+        }}
+        onTabDragEnd={clearWorkspaceDragData}
+        canAcceptDrop={() => {
+          const payload = getActiveWorkspaceDrag();
+          return Boolean(
+            payload &&
+              payload.section === 'sources' &&
+              !(payload.kind === 'tab' && payload.sourceGroupId === group.id)
+          );
+        }}
+        onTabBarDrop={(event) => {
+          const payload = readWorkspaceDragData(event);
+          clearWorkspaceDragData();
+          if (!payload || payload.section !== 'sources') return;
+          const datasetIds = payload.kind === 'tab' ? [payload.datasetId] : payload.datasetIds;
+          const sourceGroupId = payload.kind === 'tab' ? payload.sourceGroupId : undefined;
+          dropDatasetsToGroup(datasetIds, group.id, 'center', sourceGroupId);
+        }}
+      />
 
       {/* Stage 1: short-delay top hairline loadbar */}
       {isLoadingOrPreparing && delayedBarVisible && (
@@ -1979,98 +2034,213 @@ export function SourcesMainWorkspace() {
       )}
 
       {/* Main content */}
-      {loading ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-text-muted">
-          Загрузка источников…
-        </div>
-      ) : activeTab ? (
-        activeDataset ? (
-          isLoadingOrPreparing ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
-              {(primaryBarVisible || prepProgress?.phase === 'indexing') && (
-                <div className="w-full max-w-xs space-y-2 text-center">
-                  <div className="flex items-center justify-between text-[0.6875rem] tabular-nums text-text-secondary">
-                    <span>
-                      {prepProgress?.phase === 'indexing'
-                        ? `Подготовка строк (${prepProgress.processedRows.toLocaleString('ru-RU')} из ${prepProgress.totalRows.toLocaleString('ru-RU')})`
-                        : 'Загрузка таблицы…'}
-                    </span>
-                    <span className="font-mono text-text-muted">{activeProgressPercent}%</span>
+      <div
+        onDragOver={handlePaneDragOver}
+        onDragLeave={handlePaneDragLeave}
+        onDrop={handlePaneDrop}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <WorkspaceDropOverlay placement={dropPlacement} />
+
+        {loading ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-text-muted">
+            Загрузка источников…
+          </div>
+        ) : activeTab ? (
+          activeDataset ? (
+            isLoadingOrPreparing ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+                {(primaryBarVisible || prepProgress?.phase === 'indexing') && (
+                  <div className="w-full max-w-xs space-y-2 text-center">
+                    <div className="flex items-center justify-between text-[0.6875rem] tabular-nums text-text-secondary">
+                      <span>
+                        {prepProgress?.phase === 'indexing'
+                          ? `Подготовка строк (${prepProgress.processedRows.toLocaleString('ru-RU')} из ${prepProgress.totalRows.toLocaleString('ru-RU')})`
+                          : 'Загрузка таблицы…'}
+                      </span>
+                      <span className="font-mono text-text-muted">{activeProgressPercent}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                      <div
+                        className="h-full rounded-full bg-accent transition-[width] duration-150 ease-out"
+                        style={{ width: `${activeProgressPercent}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
-                    <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-150 ease-out"
-                      style={{ width: `${activeProgressPercent}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            ) : (
+              <DatasetTableView
+                dataset={activeDataset}
+                file={activeFile}
+                rows={activeRows}
+                diagnosticsIndex={diagnosticsIndex}
+                rowSeverityMap={rowSeverityMap}
+                autoColumnWidths={autoColumnWidths}
+                hiddenColumnIds={hiddenColumnIds}
+                isolateIssues={isIssuesIsolated}
+                isActiveGroup={isActiveGroup}
+                onShowAllColumns={() => showAllDatasetColumns(activeDataset.id)}
+                onResetIssuesFilter={() => setDatasetIssuesIsolated(activeDataset.id, false)}
+                resetColumnsSeq={resetColumnsSeq}
+              />
+            )
           ) : (
-            <DatasetTableView
-              dataset={activeDataset}
-              file={activeFile}
-              rows={activeRows}
-              diagnosticsIndex={diagnosticsIndex}
-              rowSeverityMap={rowSeverityMap}
-              autoColumnWidths={autoColumnWidths}
-              hiddenColumnIds={hiddenColumnIds}
-              isolateIssues={isIssuesIsolated}
-              onShowAllColumns={() => showAllDatasetColumns(activeDataset.id)}
-              onResetIssuesFilter={() => setDatasetIssuesIsolated(activeDataset.id, false)}
-              resetColumnsSeq={resetColumnsSeq}
-            />
+            /* Deleted source tab state */
+            <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
+              <div className="max-w-md space-y-3">
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-text)]">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-sm text-text-primary">Источник удалён</h2>
+                  <p className="text-xs leading-relaxed text-text-secondary">
+                    Набор данных «{activeTab.title}» из файла «{activeTab.fileName}» больше не
+                    существует в проекте.
+                  </p>
+                </div>
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => closeTabInGroup(group.id, activeTab.datasetId)}
+                >
+                  Закрыть вкладку
+                </Button>
+              </div>
+            </div>
           )
-        ) : (
-          /* Deleted source tab state */
+        ) : files.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
-            <div className="max-w-md space-y-3">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-text)]">
-                <AlertTriangle className="h-5 w-5" />
+            <div className="max-w-sm space-y-3">
+              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
+                <Upload className="h-[1.125rem] w-[1.125rem]" />
               </div>
               <div className="space-y-1">
-                <h2 className="text-sm text-text-primary">Источник удалён</h2>
+                <h1 className="text-sm text-text-primary">Нет загруженных источников</h1>
                 <p className="text-xs leading-relaxed text-text-secondary">
-                  Набор данных «{activeTab.title}» из файла «{activeTab.fileName}» больше не
-                  существует в проекте.
+                  Импортируйте файлы .xlsx, .xls или .csv либо перетащите их в проводник слева.
                 </p>
               </div>
-              <Button variant="primary" size="md" onClick={() => closeTab(activeTab.datasetId)}>
-                Закрыть вкладку
+              <Button variant="primary" size="sm" onClick={() => requestNativeFilePicker(null)}>
+                Импортировать файлы
               </Button>
             </div>
           </div>
-        )
-      ) : files.length === 0 ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
-          <div className="max-w-sm space-y-3">
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
-              <Upload className="h-[1.125rem] w-[1.125rem]" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-sm text-text-primary">Нет загруженных источников</h1>
+        ) : (
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
+            <div className="max-w-sm space-y-2">
+              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
+                <FolderOpen className="h-[1.125rem] w-[1.125rem]" />
+              </div>
+              <h1 className="text-sm text-text-primary">Выберите лист или таблицу</h1>
               <p className="text-xs leading-relaxed text-text-secondary">
-                Импортируйте файлы .xlsx, .xls или .csv либо перетащите их в проводник слева.
+                Откройте лист Excel или CSV-файл в проводнике слева, либо перетащите его в эту область.
               </p>
             </div>
-            <Button variant="primary" size="sm" onClick={() => requestNativeFilePicker(null)}>
-              Импортировать файлы
-            </Button>
           </div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
-          <div className="max-w-sm space-y-2">
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-panel-subtle text-text-muted">
-              <FolderOpen className="h-[1.125rem] w-[1.125rem]" />
-            </div>
-            <h1 className="text-sm text-text-primary">Выберите лист или таблицу</h1>
-            <p className="text-xs leading-relaxed text-text-secondary">
-              Откройте лист Excel или CSV-файл в проводнике слева, либо импортируйте новые файлы.
-            </p>
-          </div>
-        </div>
-      )}
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SourcesMainWorkspace() {
+  const editorGroups = useSourcesStore((state) => state.editorGroups);
+  const activeGroupId = useSourcesStore((state) => state.activeGroupId);
+  const uiScale = useWorkspaceStore((state) => state.uiScale);
+
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState(1000);
+  const [groupWeights, setGroupWeights] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el || editorGroups.length <= 1) return;
+
+    const updateWidth = () => {
+      const measured = el.clientWidth / (uiScale || 1);
+      if (measured > 0) {
+        setWorkspaceWidth(measured);
+      }
+    };
+
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [editorGroups.length, uiScale]);
+
+  const groupFractions = useMemo(() => {
+    if (editorGroups.length <= 1) return [1];
+    const weights = editorGroups.map((g) => groupWeights[g.id] ?? 1);
+    const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+    return weights.map((w) => w / total);
+  }, [editorGroups, groupWeights]);
+
+  const splitterCount = Math.max(0, editorGroups.length - 1);
+  const availableWidth = Math.max(200, workspaceWidth - splitterCount * GROUP_SPLITTER_SIZE);
+
+  const handleResizeBoundary = (leftIndex: number, nextLeftPx: number) => {
+    const leftGroup = editorGroups[leftIndex];
+    const rightGroup = editorGroups[leftIndex + 1];
+    if (!leftGroup || !rightGroup || availableWidth <= 0) return;
+
+    const leftFrac = groupFractions[leftIndex] ?? 0.5;
+    const rightFrac = groupFractions[leftIndex + 1] ?? 0.5;
+    const pairPx = (leftFrac + rightFrac) * availableWidth;
+    const minPanePx = Math.min(200, Math.floor(pairPx * 0.35));
+    const maxPanePx = Math.max(minPanePx, pairPx - minPanePx);
+
+    const clampedLeftPx = Math.max(minPanePx, Math.min(maxPanePx, nextLeftPx));
+    const clampedRightPx = pairPx - clampedLeftPx;
+
+    const nextWeights: Record<string, number> = {};
+    editorGroups.forEach((g, idx) => {
+      if (idx === leftIndex) {
+        nextWeights[g.id] = clampedLeftPx / availableWidth;
+      } else if (idx === leftIndex + 1) {
+        nextWeights[g.id] = clampedRightPx / availableWidth;
+      } else {
+        nextWeights[g.id] = groupFractions[idx] ?? 1 / editorGroups.length;
+      }
+    });
+    setGroupWeights(nextWeights);
+  };
+
+  return (
+    <div
+      ref={workspaceRef}
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+    >
+      {editorGroups.map((group, idx) => {
+        const hasMultiple = editorGroups.length > 1;
+        const leftFrac = groupFractions[idx] ?? 1 / editorGroups.length;
+        const rightFrac = groupFractions[idx + 1] ?? 1 / editorGroups.length;
+        const pairPx = (leftFrac + rightFrac) * availableWidth;
+        const minPanePx = Math.min(200, Math.floor(pairPx * 0.35));
+        const maxPanePx = Math.max(minPanePx, pairPx - minPanePx);
+
+        return (
+          <Fragment key={group.id}>
+            <SourceEditorPane
+              group={group}
+              isActiveGroup={group.id === activeGroupId}
+              canSplitSide={!hasMultiple}
+              flexWeight={hasMultiple ? leftFrac : undefined}
+            />
+            {idx < editorGroups.length - 1 && (
+              <PanelSplitter
+                orientation="vertical"
+                label="Изменить ширину областей таблиц"
+                value={leftFrac * availableWidth}
+                min={minPanePx}
+                max={maxPanePx}
+                onResize={(nextPx) => handleResizeBoundary(idx, nextPx)}
+              />
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

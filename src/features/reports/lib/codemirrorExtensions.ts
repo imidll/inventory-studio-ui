@@ -12,17 +12,37 @@ import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
-import { EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { EditorView, hoverTooltip, keymap } from '@codemirror/view';
+import {
+  EditorState,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Extension,
+} from '@codemirror/state';
+import {
+  Decoration,
+  EditorView,
+  hoverTooltip,
+  keymap,
+  ViewPlugin,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { analyzeReportMarkdownDiagnostics } from '@/features/reports/lib/diagnostics';
 import {
   getReportVariableByKey,
-  REPORT_VARIABLE_CATEGORY_LABELS,
   REPORT_VARIABLES,
   resolveReportVariableValue,
   type ReportVariableContext,
 } from '@/features/reports/lib/variables';
+import {
+  createSharedEditorTheme,
+  createTooltipInfoNode,
+  lineWrappingCompartment,
+  RUSSIAN_CODEMIRROR_PHRASES,
+  themeModeCompartment,
+} from '@/shared/editor/codemirrorBase';
 
 export const setVariableContextEffect = StateEffect.define<ReportVariableContext>();
 
@@ -45,42 +65,12 @@ const variableContextField = StateField.define<ReportVariableContext>({
   },
 });
 
-const RUSSIAN_CODEMIRROR_PHRASES: Record<string, string> = {
-  'Control character': 'Управляющий символ',
-  'Selection deleted': 'Выделение удалено',
-  'Folded lines': 'Свёрнутые строки',
-  'Unfolded lines': 'Развёрнутые строки',
-  to: 'до',
-  'folded code': 'свёрнутый фрагмент',
-  unfold: 'развернуть',
-  'Fold line': 'Свернуть строку',
-  'Unfold line': 'Развернуть строку',
-  'Go to line': 'Перейти к строке',
-  go: 'Перейти',
-  Find: 'Найти',
-  Replace: 'Заменить',
-  next: 'далее',
-  previous: 'назад',
-  all: 'все',
-  'match case': 'учитывать регистр',
-  'by word': 'целое слово',
-  regexp: 'рег. выражение',
-  replace: 'заменить',
-  'replace all': 'заменить все',
-  close: 'закрыть',
-  'current match': 'текущее совпадение',
-  'replaced $ matches': 'заменено совпадений: $',
-  'replaced match on line $': 'заменено в строке $',
-  'on line': 'в строке',
-  Diagnostics: 'Диагностика',
-  'No diagnostics': 'Замечаний нет',
-};
-
 const REPORT_EDITOR_HIGHLIGHT = HighlightStyle.define([
-  { tag: t.heading1, color: 'var(--text-bright)', fontWeight: '600', fontSize: '1.15em' },
-  { tag: t.heading2, color: 'var(--text-bright)', fontWeight: '600', fontSize: '1.08em' },
-  { tag: t.heading3, color: 'var(--text-primary)', fontWeight: '600' },
-  { tag: t.heading4, color: 'var(--text-primary)', fontWeight: '600' },
+  { tag: t.heading1, color: 'var(--editor-heading)', fontWeight: '500' },
+  { tag: t.heading2, color: 'var(--editor-heading)', fontWeight: '500' },
+  { tag: t.heading3, color: 'var(--editor-heading)', fontWeight: '500' },
+  { tag: t.heading4, color: 'var(--editor-heading)', fontWeight: '500' },
+  { tag: t.contentSeparator, color: 'var(--editor-hr)' },
   { tag: t.strong, color: 'var(--text-bright)', fontWeight: '600' },
   { tag: t.emphasis, color: 'var(--text-primary)', fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through', color: 'var(--text-muted)' },
@@ -96,290 +86,40 @@ const REPORT_EDITOR_HIGHLIGHT = HighlightStyle.define([
   { tag: t.comment, color: 'var(--text-muted)' },
 ]);
 
-const REPORT_EDITOR_THEME = EditorView.theme({
-  '&': {
-    height: '100%',
-    backgroundColor: 'var(--bg-panel)',
-    color: 'var(--text-primary)',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.8125rem',
-  },
-  '&.cm-focused': {
-    outline: 'none',
-  },
-  '.cm-scroller': {
-    overflow: 'auto',
-    fontFamily: 'var(--font-mono)',
-    lineHeight: '1.6',
-  },
-  '.cm-content': {
-    padding: '0.875rem 0.5rem 2.5rem',
-    caretColor: 'var(--accent-default)',
-  },
-  '.cm-line': {
-    padding: '0 0.5rem',
-  },
-  '.cm-gutters': {
-    backgroundColor: 'var(--bg-panel-subtle)',
-    color: 'var(--text-muted)',
-    borderRight: '1px solid var(--border-subtle)',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.6875rem',
-    minWidth: '2.5rem',
-  },
-  '.cm-gutterElement': {
-    padding: '0 0.375rem',
-  },
-  '.cm-activeLine': {
-    backgroundColor: 'color-mix(in srgb, var(--bg-surface) 45%, transparent)',
-  },
-  '.cm-activeLineGutter': {
-    backgroundColor: 'var(--bg-surface)',
-    color: 'var(--text-primary)',
-  },
-  '.cm-cursor, .cm-dropCursor': {
-    borderLeftColor: 'var(--accent-default)',
-    borderLeftWidth: '2px',
-  },
-  '.cm-selectionBackground, ::selection': {
-    backgroundColor: 'var(--accent-subtle)',
-  },
-  '&.cm-focused .cm-selectionBackground': {
-    backgroundColor: 'var(--accent-subtle)',
-  },
-  '.cm-tooltip': {
-    backgroundColor: 'var(--bg-elevated)',
-    color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
-    borderRadius: 'var(--radius-md)',
-    boxShadow: 'var(--shadow-md)',
-    fontFamily: 'var(--font-sans)',
-    fontSize: '0.75rem',
-    zIndex: '60',
-  },
-  '.cm-tooltip-autocomplete': {
-    padding: '0.25rem',
-    minWidth: '18rem',
-    maxWidth: '26rem',
-  },
-  '.cm-tooltip-autocomplete > ul': {
-    maxHeight: '14rem',
-    overflowY: 'auto',
-    fontFamily: 'var(--font-sans)',
-  },
-  '.cm-tooltip-autocomplete > ul > li': {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.5rem',
-    padding: '0.3125rem 0.5rem',
-    borderRadius: 'var(--radius-xs)',
-    color: 'var(--text-secondary)',
-    cursor: 'pointer',
-  },
-  '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-    backgroundColor: 'var(--bg-surface-active)',
-    color: 'var(--text-bright)',
-  },
-  '.cm-completionIcon': {
-    width: '1rem',
-    fontSize: '0.6875rem',
-    opacity: '0.85',
-    paddingRight: '0',
-    flexShrink: '0',
-    textAlign: 'center',
-  },
-  '.cm-completionIcon-variable::after': {
-    content: '"{{}}"',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.625rem',
-    color: 'var(--accent-hover)',
-  },
-  '.cm-completionIcon-stage4::after': {
-    content: '"◷"',
-    color: 'var(--status-warning-text)',
-  },
-  '.cm-completionIcon-snippet::after': {
-    content: '"⊞"',
-    color: 'var(--text-muted)',
-  },
-  '.cm-completionIcon-markdown::after': {
-    content: '"#"',
-    fontFamily: 'var(--font-mono)',
-    color: 'var(--text-muted)',
-  },
-  '.cm-completionLabel': {
-    fontFamily: 'var(--font-mono)',
-    fontSize: '0.75rem',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  '.cm-completionDetail': {
-    marginLeft: 'auto',
-    fontStyle: 'normal',
-    fontSize: '0.6875rem',
-    color: 'var(--text-muted)',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-    maxWidth: '11rem',
-  },
-  '.cm-tooltip.cm-completionInfo': {
-    padding: '0.5rem 0.625rem',
-    maxWidth: '18rem',
-    lineHeight: '1.45',
-    backgroundColor: 'var(--bg-elevated)',
-    border: '1px solid var(--border-default)',
-  },
-  '.cm-tooltip-hover': {
-    padding: '0.5rem 0.625rem',
-    maxWidth: '20rem',
-    lineHeight: '1.45',
-  },
-  '.cm-tooltip-lint': {
-    padding: '0.25rem 0.5rem',
-    maxWidth: '22rem',
-  },
-  '.cm-diagnostic': {
-    padding: '0.25rem 0.375rem',
-    marginLeft: '0',
-    borderLeftWidth: '2px',
-    fontSize: '0.75rem',
-    lineHeight: '1.4',
-  },
-  '.cm-diagnostic-warning': {
-    borderLeftColor: 'var(--status-warning-dot)',
-  },
-  '.cm-diagnostic-error': {
-    borderLeftColor: 'var(--status-danger-dot)',
-  },
-  '.cm-diagnostic-info': {
-    borderLeftColor: 'var(--accent-default)',
-  },
-  '.cm-diagnosticAction': {
-    backgroundColor: 'var(--bg-surface)',
-    color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
-    borderRadius: 'var(--radius-xs)',
-    padding: '0.125rem 0.45rem',
-    marginTop: '0.35rem',
-    marginLeft: '0',
-    fontSize: '0.6875rem',
-    cursor: 'pointer',
-  },
-  '.cm-diagnosticAction:hover': {
-    backgroundColor: 'var(--bg-surface-hover)',
-  },
-  '.cm-lintRange-warning': {
-    backgroundImage: 'none',
-    textDecoration: 'underline wavy var(--status-warning-dot)',
-    textUnderlineOffset: '2px',
-  },
-  '.cm-lintRange-error': {
-    backgroundImage: 'none',
-    textDecoration: 'underline wavy var(--status-danger-dot)',
-    textUnderlineOffset: '2px',
-  },
-  '.cm-lintRange-info': {
-    backgroundImage: 'none',
-    textDecoration: 'underline dotted var(--accent-default)',
-    textUnderlineOffset: '2px',
-  },
-});
-
-function createVariableInfoNode(
-  title: string,
-  description: string,
-  metaLines: string[]
-): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.style.display = 'flex';
-  wrap.style.flexDirection = 'column';
-  wrap.style.gap = '0.25rem';
-
-  const titleEl = document.createElement('div');
-  titleEl.textContent = title;
-  titleEl.style.color = 'var(--text-bright)';
-  titleEl.style.fontSize = '0.75rem';
-  wrap.appendChild(titleEl);
-
-  const descEl = document.createElement('div');
-  descEl.textContent = description;
-  descEl.style.color = 'var(--text-secondary)';
-  descEl.style.fontSize = '0.6875rem';
-  wrap.appendChild(descEl);
-
-  if (metaLines.length > 0) {
-    const metaEl = document.createElement('div');
-    metaEl.style.marginTop = '0.125rem';
-    metaEl.style.paddingTop = '0.25rem';
-    metaEl.style.borderTop = '1px solid var(--border-subtle)';
-    metaEl.style.display = 'flex';
-    metaEl.style.flexDirection = 'column';
-    metaEl.style.gap = '0.125rem';
-    for (const line of metaLines) {
-      const row = document.createElement('div');
-      row.textContent = line;
-      row.style.fontSize = '0.6875rem';
-      row.style.color = 'var(--text-muted)';
-      metaEl.appendChild(row);
-    }
-    wrap.appendChild(metaEl);
-  }
-
-  return wrap;
-}
-
 const MARKDOWN_AND_BLOCK_COMPLETIONS: Completion[] = [
   snippetCompletion('# Отчёт по проекту «{{project.name}}»\n\nДата формирования: {{report.date}}\n\n${}', {
     label: 'Заголовок отчёта',
-    detail: 'Блок · Заголовок и дата',
+    detail: 'Заголовок и дата',
     type: 'snippet',
     info: () =>
-      createVariableInfoNode(
-        'Заголовок отчёта',
-        'Вставляет главный заголовок с названием проекта и датой формирования.',
-        ['Категория: Заготовка отчёта']
-      ),
+      createTooltipInfoNode('Заголовок отчёта', 'Главный заголовок с проектом и датой.', []),
   }),
   snippetCompletion(
     '## Сведения о проекте\n\n- Проект: **{{project.name}}**\n- Дата и время: {{report.datetime}}\n- Отправитель: {{report.sender}}\n- Получатель: {{report.recipient}}\n\n${}',
     {
       label: 'Сведения о проекте',
-      detail: 'Блок · Реквизиты',
+      detail: 'Блок реквизитов',
       type: 'snippet',
       info: () =>
-        createVariableInfoNode(
-          'Сведения о проекте',
-          'Вставляет структурированный список с названием проекта, датой и реквизитами документа.',
-          ['Категория: Заготовка отчёта']
-        ),
+        createTooltipInfoNode('Сведения о проекте', 'Список с проектом, датой и реквизитами.', []),
     }
   ),
   snippetCompletion(
     '## Сводка источников\n\n| Показатель | Значение |\n| --- | --- |\n| Импортированных файлов | {{sources.files_count}} |\n| Наборов данных / листов | {{sources.datasets_count}} |\n| Всего строк | {{sources.rows_count}} |\n\n${}',
     {
       label: 'Сводка источников',
-      detail: 'Блок · Таблица источников',
+      detail: 'Таблица источников',
       type: 'snippet',
       info: () =>
-        createVariableInfoNode(
-          'Сводка источников',
-          'Вставляет готовую таблицу с актуальными счётчиками файлов, листов и строк проекта.',
-          ['Категория: Заготовка отчёта']
-        ),
+        createTooltipInfoNode('Сводка источников', 'Таблица счётчиков файлов, листов и строк.', []),
     }
   ),
   snippetCompletion('| ${Столбец 1} | ${Столбец 2} |\n| --- | --- |\n| ${Значение 1} | ${Значение 2} |\n', {
     label: 'Таблица',
-    detail: 'Таблица · 2 столбца',
+    detail: '2 столбца',
     type: 'snippet',
     info: () =>
-      createVariableInfoNode(
-        'Таблица Markdown',
-        'Вставляет шаблон таблицы с двумя столбцами и разделителем заголовка.',
-        ['Синтаксис: GFM-таблица']
-      ),
+      createTooltipInfoNode('Таблица Markdown', 'Шаблон таблицы из 2 столбцов.', []),
   }),
   snippetCompletion('# ${Заголовок первого уровня}', {
     label: '# Заголовок 1',
@@ -461,14 +201,14 @@ function createReportCompletionSource() {
           const resolved = resolveReportVariableValue(v.key, liveCtx);
           const previewLine =
             resolved.status === 'resolved'
-              ? `Текущее значение: ${resolved.rawValue || '—'}`
+              ? `Значение: ${resolved.rawValue || '—'}`
               : resolved.status === 'stage4'
-                ? 'Статус: станет доступно на Этапе 4 («Аудит»)'
-                : 'Статус: не заполнено в инспекторе';
+                ? 'Нет данных аудита'
+                : 'Не задано в свойствах';
 
           return {
             label: v.token,
-            detail: `${v.title} · ${v.valueType}`,
+            detail: v.title,
             type: v.availability === 'stage4' ? 'stage4' : 'variable',
             apply: (view, _completion, from, to) => {
               view.dispatch({
@@ -476,19 +216,12 @@ function createReportCompletionSource() {
                 selection: { anchor: from + v.token.length },
               });
             },
-            info: () =>
-              createVariableInfoNode(v.title, v.description, [
-                `Раздел: ${REPORT_VARIABLE_CATEGORY_LABELS[v.category]}`,
-                `Тип: ${v.valueType}`,
-                `Источник: ${v.sourceLabel}`,
-                previewLine,
-              ]),
+            info: () => createTooltipInfoNode(v.title, v.description, [previewLine]),
           };
         }),
       };
     }
 
-    // Explicit Ctrl+Space or line-start/slash/word-prefix trigger for Markdown blocks & snippets
     const wordOrSyntax = context.matchBefore(/(?:^|\s)[#/а-яА-ЯёЁa-zA-Z0-9_*`>-]+/);
     const atLineStartEmpty =
       context.explicit &&
@@ -536,7 +269,6 @@ function createReportHoverTooltip() {
     const offsetInLine = pos - line.from;
     const text = line.text;
 
-    // 1. Check variable token {{...}}
     const regex = /\{\{([a-zA-Z0-9_.]+)\}\}/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
@@ -555,41 +287,37 @@ function createReportHoverTooltip() {
           create: () => {
             if (!def) {
               return {
-                dom: createVariableInfoNode(
+                dom: createTooltipInfoNode(
                   `Неизвестная переменная {{${key}}}`,
-                  'Такой переменной нет в реестре отчётов. Выберите допустимое имя через {{ или Ctrl+Space.',
+                  'Нет в реестре переменных отчётов.',
                   []
                 ),
               };
             }
-            const meta = [
-              `Тип значения: ${def.valueType}`,
-              `Источник данных: ${def.sourceLabel}`,
+            const statusLine =
               resolved.status === 'resolved'
-                ? `Текущее значение: ${resolved.rawValue || '—'}`
+                ? `Значение: ${resolved.rawValue || '—'}`
                 : resolved.status === 'stage4'
-                  ? 'Данные станут доступны после реализации панели «Аудит»'
-                  : 'Значение не задано в свойствах документа',
-            ];
+                  ? 'Данные появятся после проверок в разделе «Аудит»'
+                  : 'Не задано в свойствах документа';
             return {
-              dom: createVariableInfoNode(def.title, def.description, meta),
+              dom: createTooltipInfoNode(def.title, def.description, [statusLine]),
             };
           },
         };
       }
     }
 
-    // 2. Concise Markdown structural hints when hovering heading prefix or table divider
     if (offsetInLine <= 4 && /^\s{0,3}#{1,4}\s/.test(text)) {
       return {
         pos: line.from,
         end: line.from + Math.min(text.length, 6),
         above: true,
         create: () => ({
-          dom: createVariableInfoNode(
+          dom: createTooltipInfoNode(
             'Заголовок Markdown',
-            'Уровни #–#### автоматически попадают в «Структуру» документа и оглавление.',
-            ['Пример: ## Сводка по источникам']
+            'Отображается в «Структуре» документа.',
+            []
           ),
         }),
       };
@@ -636,7 +364,63 @@ function createReportLinter(): Extension {
   );
 }
 
-export function createReportEditorExtensions(): Extension[] {
+function buildVariableTokenDecorations(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  const regex = /\{\{([a-zA-Z0-9_.]+)\}\}/g;
+  let lastLineProcessed = 0;
+
+  for (const { from, to } of view.visibleRanges) {
+    const startLine = view.state.doc.lineAt(from).number;
+    const endLine = view.state.doc.lineAt(to).number;
+    for (
+      let lineNum = Math.max(startLine, lastLineProcessed + 1);
+      lineNum <= endLine;
+      lineNum += 1
+    ) {
+      const line = view.state.doc.line(lineNum);
+      lastLineProcessed = lineNum;
+      regex.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(line.text)) !== null) {
+        const tokenFrom = line.from + match.index;
+        const tokenTo = tokenFrom + match[0].length;
+        const key = match[1]!;
+        const isKnown = Boolean(getReportVariableByKey(key));
+        builder.add(
+          tokenFrom,
+          tokenTo,
+          Decoration.mark({
+            class: isKnown ? 'cm-report-var-token' : 'cm-report-var-token-unknown',
+          })
+        );
+      }
+    }
+  }
+
+  return builder.finish();
+}
+
+const reportVariableTokenPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildVariableTokenDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.viewportChanged) {
+        this.decorations = buildVariableTokenDecorations(update.view);
+      }
+    }
+  },
+  {
+    decorations: (value) => value.decorations,
+  }
+);
+
+export function createReportEditorExtensions(
+  initialWordWrap = false,
+  initialIsDark = true
+): Extension[] {
   return [
     variableContextField,
     EditorState.phrases.of(RUSSIAN_CODEMIRROR_PHRASES),
@@ -645,10 +429,11 @@ export function createReportEditorExtensions(): Extension[] {
       spellcheck: 'true',
       'aria-label': 'Редактор исходного текста Markdown',
     }),
-    EditorView.lineWrapping,
+    lineWrappingCompartment.of(initialWordWrap ? EditorView.lineWrapping : []),
     markdown({ codeLanguages: languages }),
     syntaxHighlighting(REPORT_EDITOR_HIGHLIGHT),
-    REPORT_EDITOR_THEME,
+    themeModeCompartment.of(createSharedEditorTheme(initialIsDark)),
+    reportVariableTokenPlugin,
     autocompletion({
       override: [createReportCompletionSource()],
       activateOnTyping: true,

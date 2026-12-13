@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Pencil,
@@ -31,12 +32,18 @@ import {
   matchesFileInExplorer,
   parseSourceSearchQuery,
 } from '@/features/sources/lib/searchParser';
+import { useExplorerMarqueeSelection } from '@/features/workspace/useExplorerMarqueeSelection';
+import {
+  clearWorkspaceDragData,
+  writeWorkspaceDragData,
+} from '@/features/workspace/workspaceDrag';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/Button';
 import {
   ContextMenuItem,
   ContextMenuLabel,
   ContextMenuSeparator,
+  ContextMenuSubmenu,
   ControlledContextMenu,
 } from '@/shared/ui/ContextMenu';
 import { IconButton } from '@/shared/ui/IconButton';
@@ -332,6 +339,7 @@ export function SourcesExplorer() {
   const setFileExpanded = useSourcesStore((state) => state.setFileExpanded);
   const setSelection = useSourcesStore((state) => state.setSelection);
   const openDatasetTab = useSourcesStore((state) => state.openDatasetTab);
+  const openDatasetTabs = useSourcesStore((state) => state.openDatasetTabs);
   const startInlineCreateFolder = useSourcesStore((state) => state.startInlineCreateFolder);
   const startInlineRenameFolder = useSourcesStore((state) => state.startInlineRenameFolder);
   const startInlineRenameFile = useSourcesStore((state) => state.startInlineRenameFile);
@@ -365,6 +373,7 @@ export function SourcesExplorer() {
   } | null>(null);
 
   const treeContainerRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const rowElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const parsedSearch = useMemo(() => parseSourceSearchQuery(searchQuery), [searchQuery]);
@@ -576,6 +585,42 @@ export function SourcesExplorer() {
   const activeFocusedKey =
     focusedKey && existingNodeKeysSet.has(focusedKey) ? focusedKey : storeSelectionKey;
 
+  const selectableRowOrder = useMemo(
+    () =>
+      visibleRows
+        .filter(
+          (r): r is Exclude<VisibleTreeRow, { type: 'inline-create' }> =>
+            r.type !== 'inline-create'
+        )
+        .map((r) => r.key),
+    [visibleRows]
+  );
+
+  const { marqueeBox, handleContainerMouseDown, consumeSuppressedClick } =
+    useExplorerMarqueeSelection({
+      scrollContainerRef,
+      rowElementsRef,
+      rowOrder: selectableRowOrder,
+      activeSelectionKeys,
+      onApplySelection: (keys, nextAnchor, nextFocused) => {
+        setSelectedKeys(keys);
+        setFocusedKey(nextFocused);
+        anchorKeyRef.current = nextAnchor;
+        if (keys.length === 1 && keys[0]) {
+          const parsed = parseNodeKey(keys[0]);
+          if (parsed?.kind === 'folder') {
+            setSelection({ type: 'folder', folderId: parsed.id });
+          } else if (parsed?.kind === 'file') {
+            setSelection({ type: 'file', fileId: parsed.id });
+          } else if (parsed?.kind === 'dataset') {
+            setSelection({ type: 'dataset', datasetId: parsed.id });
+          }
+        } else {
+          setSelection({ type: 'none' });
+        }
+      },
+    });
+
   const selectSingleNode = (nodeKey: string) => {
     const parsed = parseNodeKey(nodeKey);
     if (!parsed) return;
@@ -603,10 +648,9 @@ export function SourcesExplorer() {
     row: Exclude<VisibleTreeRow, { type: 'inline-create' }>,
     event: MouseEvent<HTMLDivElement>
   ) => {
+    if (consumeSuppressedClick()) return;
     treeContainerRef.current?.focus({ preventScroll: true });
-    const selectableOrder = visibleRows
-      .filter((r): r is Exclude<VisibleTreeRow, { type: 'inline-create' }> => r.type !== 'inline-create')
-      .map((r) => r.key);
+    const selectableOrder = selectableRowOrder;
 
     if (event.shiftKey && anchorKeyRef.current) {
       const anchorIdx = selectableOrder.indexOf(anchorKeyRef.current);
@@ -997,6 +1041,23 @@ export function SourcesExplorer() {
       return;
     }
 
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      const allKeys = selectableRows.map((r) => r.key);
+      setSelectedKeys(allKeys);
+      setFocusedKey(allKeys[allKeys.length - 1] ?? null);
+      anchorKeyRef.current = allKeys[0] ?? null;
+      if (allKeys.length === 1 && allKeys[0]) {
+        const parsed = parseNodeKey(allKeys[0]);
+        if (parsed?.kind === 'folder') setSelection({ type: 'folder', folderId: parsed.id });
+        else if (parsed?.kind === 'file') setSelection({ type: 'file', fileId: parsed.id });
+        else if (parsed?.kind === 'dataset') setSelection({ type: 'dataset', datasetId: parsed.id });
+      } else {
+        setSelection({ type: 'none' });
+      }
+      return;
+    }
+
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault();
       const targetKey = activeFocusedKey ?? null;
@@ -1043,6 +1104,7 @@ export function SourcesExplorer() {
     event.preventDefault();
     event.stopPropagation();
     setDropTargetId(null);
+    clearWorkspaceDragData();
 
     const droppedExternalFiles = Array.from(event.dataTransfer.files ?? []);
     if (droppedExternalFiles.length > 0) {
@@ -1059,23 +1121,61 @@ export function SourcesExplorer() {
 
   const startInternalDrag = (
     event: DragEvent<HTMLElement>,
-    kind: 'folder' | 'file',
+    kind: NodeKind,
     id: string
   ) => {
     const key = makeNodeKey(kind, id);
-    let nodesToDrag: Array<{ kind: 'folder' | 'file'; id: string }>;
-    if (activeSelectionKeys.length > 1 && activeSelectionKeys.includes(key)) {
-      nodesToDrag = activeSelectionKeys
-        .map((k) => parseNodeKey(k))
-        .filter(
-          (parsed): parsed is { kind: 'folder' | 'file'; id: string } =>
-            parsed !== null && (parsed.kind === 'folder' || parsed.kind === 'file')
-        );
-    } else {
-      nodesToDrag = [{ kind, id }];
+    const keysToDrag =
+      activeSelectionKeys.length > 1 && activeSelectionKeys.includes(key)
+        ? activeSelectionKeys
+        : [key];
+
+    const parsedRefs = keysToDrag
+      .map((k) => parseNodeKey(k))
+      .filter((parsed): parsed is { kind: NodeKind; id: string } => parsed !== null);
+
+    const nodesToDrag = parsedRefs.filter(
+      (parsed): parsed is { kind: 'folder' | 'file'; id: string } =>
+        parsed.kind === 'folder' || parsed.kind === 'file'
+    );
+
+    const datasetIds: string[] = [];
+    const seenDatasets = new Set<string>();
+    const pushDatasetId = (dsId: string) => {
+      if (!seenDatasets.has(dsId)) {
+        seenDatasets.add(dsId);
+        datasetIds.push(dsId);
+      }
+    };
+
+    for (const ref of parsedRefs) {
+      if (ref.kind === 'dataset') {
+        pushDatasetId(ref.id);
+      } else if (ref.kind === 'file') {
+        for (const ds of datasetsByFileId.get(ref.id) ?? []) {
+          pushDatasetId(ds.id);
+        }
+      } else {
+        const subtreeFolderIds = collectFolderDescendantIds(ref.id, folders);
+        for (const f of files) {
+          if (f.folderId && subtreeFolderIds.has(f.folderId)) {
+            for (const ds of datasetsByFileId.get(f.id) ?? []) {
+              pushDatasetId(ds.id);
+            }
+          }
+        }
+      }
     }
-    event.dataTransfer.effectAllowed = 'move';
+
+    event.dataTransfer.effectAllowed = 'copyMove';
     event.dataTransfer.setData('text/plain', key);
+    if (datasetIds.length > 0) {
+      writeWorkspaceDragData(event, {
+        section: 'sources',
+        kind: 'datasets',
+        datasetIds,
+      });
+    }
     setDraggedNodes(nodesToDrag);
   };
 
@@ -1099,42 +1199,118 @@ export function SourcesExplorer() {
     folders.length > 0 || files.length > 0 || inlineAction?.mode === 'create-folder';
   const hasVisibleMatch = visibleRows.length > 0;
 
+  const buildOrderedFolderTargets = (excludedFolderIds: Set<string>) => {
+    const byParent = new Map<string | null, SourceFolder[]>();
+    for (const f of folders) {
+      if (excludedFolderIds.has(f.id)) continue;
+      const list = byParent.get(f.parentId) ?? [];
+      list.push(f);
+      byParent.set(f.parentId, list);
+    }
+    for (const list of byParent.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    }
+    const ordered: Array<{ folder: SourceFolder; depth: number }> = [];
+    const walk = (parentId: string | null, depth: number) => {
+      for (const f of byParent.get(parentId) ?? []) {
+        ordered.push({ folder: f, depth });
+        walk(f.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return ordered;
+  };
+
+  const renderMultiSelectionMenuItems = (keys: string[]) => {
+    const movableNodes: Array<{ kind: 'folder' | 'file'; id: string }> = [];
+    const excludedFolderIds = new Set<string>();
+    const openableDatasetIds: string[] = [];
+    const seenDatasets = new Set<string>();
+
+    const pushDatasetId = (id: string) => {
+      if (!seenDatasets.has(id)) {
+        seenDatasets.add(id);
+        openableDatasetIds.push(id);
+      }
+    };
+
+    for (const k of keys) {
+      const parsed = parseNodeKey(k);
+      if (!parsed) continue;
+      if (parsed.kind === 'folder') {
+        movableNodes.push({ kind: 'folder', id: parsed.id });
+        for (const id of collectFolderDescendantIds(parsed.id, folders)) {
+          excludedFolderIds.add(id);
+        }
+      } else if (parsed.kind === 'file') {
+        movableNodes.push({ kind: 'file', id: parsed.id });
+        for (const ds of datasetsByFileId.get(parsed.id) ?? []) {
+          pushDatasetId(ds.id);
+        }
+      } else {
+        pushDatasetId(parsed.id);
+      }
+    }
+
+    const folderTargets = buildOrderedFolderTargets(excludedFolderIds);
+    const hasMovableToRoot = movableNodes.some((node) => {
+      if (node.kind === 'folder') {
+        return folders.find((f) => f.id === node.id)?.parentId !== null;
+      }
+      return files.find((f) => f.id === node.id)?.folderId !== null;
+    });
+
+    return (
+      <>
+        <ContextMenuLabel>Выбрано: {keys.length}</ContextMenuLabel>
+        {openableDatasetIds.length > 0 && (
+          <ContextMenuItem
+            icon={<Table2 />}
+            onClick={() => openDatasetTabs(openableDatasetIds)}
+          >
+            Открыть во вкладках ({openableDatasetIds.length})
+          </ContextMenuItem>
+        )}
+        {movableNodes.length > 0 && (
+          <ContextMenuSubmenu label="Переместить в…" icon={<FolderInput />}>
+            <ContextMenuItem
+              disabled={!hasMovableToRoot}
+              icon={<Folder />}
+              onClick={() => void batchMoveNodes(movableNodes, null)}
+            >
+              Корень проекта
+            </ContextMenuItem>
+            {folderTargets.length > 0 && <ContextMenuSeparator />}
+            {folderTargets.map(({ folder, depth }) => (
+              <ContextMenuItem
+                key={folder.id}
+                icon={<Folder />}
+                onClick={() => void batchMoveNodes(movableNodes, folder.id)}
+              >
+                <span style={{ paddingLeft: `${depth * 0.625}rem` }}>{folder.name}</span>
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubmenu>
+        )}
+        <ContextMenuItem icon={<X />} onClick={() => clearTreeSelection()}>
+          Снять выделение
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          destructive
+          icon={<Trash2 />}
+          shortcut="Del"
+          onClick={() => requestDeleteForKeys(keys)}
+        >
+          Удалить выбранные ({keys.length})
+        </ContextMenuItem>
+      </>
+    );
+  };
+
   const renderContextMenuContent = () => {
     if (contextTarget.kind === 'multi') {
-      const movableCount = contextTarget.keys.filter((k) => {
-        const parsed = parseNodeKey(k);
-        return parsed?.kind === 'folder' || parsed?.kind === 'file';
-      }).length;
-
-      return (
-        <>
-          <ContextMenuLabel>Выбрано: {contextTarget.keys.length}</ContextMenuLabel>
-          {movableCount > 0 && (
-            <ContextMenuItem
-              disabled
-              icon={<Folder />}
-              title="Перетащите выделенные элементы на нужную папку в дереве"
-            >
-              Переместить в папку (drag-and-drop)
-            </ContextMenuItem>
-          )}
-          <ContextMenuItem
-            icon={<X />}
-            onClick={() => clearTreeSelection()}
-          >
-            Снять выделение
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            destructive
-            icon={<Trash2 />}
-            shortcut="Del"
-            onClick={() => requestDeleteForKeys(contextTarget.keys)}
-          >
-            Удалить выбранные ({contextTarget.keys.length})
-          </ContextMenuItem>
-        </>
-      );
+      return renderMultiSelectionMenuItems(contextTarget.keys);
     }
 
     if (contextTarget.kind === 'folder') {
@@ -1271,6 +1447,12 @@ export function SourcesExplorer() {
     // Root / empty area context menu
     return (
       <>
+        {activeSelectionKeys.length > 1 && (
+          <>
+            {renderMultiSelectionMenuItems(activeSelectionKeys)}
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuItem icon={<Upload />} onClick={() => requestNativeFilePicker(null)}>
           Импортировать файлы…
         </ContextMenuItem>
@@ -1363,13 +1545,28 @@ export function SourcesExplorer() {
               </div>
             ) : (
               <div
+                ref={scrollContainerRef}
+                onMouseDown={handleContainerMouseDown}
                 onClick={(event) => {
+                  if (consumeSuppressedClick()) return;
                   if (event.target === event.currentTarget) {
                     clearTreeSelection();
                   }
                 }}
-                className="min-h-0 flex-1 overflow-y-auto py-1"
+                className="relative min-h-0 flex-1 overflow-y-auto pt-1 pb-12"
               >
+                {marqueeBox && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: `${marqueeBox.left}px`,
+                      top: `${marqueeBox.top}px`,
+                      width: `${marqueeBox.width}px`,
+                      height: `${marqueeBox.height}px`,
+                    }}
+                    className="pointer-events-none absolute z-20 rounded-[2px] border border-accent bg-accent/15"
+                  />
+                )}
                 {visibleRows.map((row) => {
                   const indentGuides =
                     row.depth > 0
@@ -1420,6 +1617,7 @@ export function SourcesExplorer() {
                       inlineAction.folderId === folder.id;
                     const isDropTarget = dropTargetId === folder.id;
                     const isActiveRow = isDropTarget || isSelected;
+                    const isMultiSelected = activeSelectionKeys.length > 1 && isSelected;
 
                     return (
                       <div
@@ -1432,9 +1630,10 @@ export function SourcesExplorer() {
                         aria-expanded={isExpanded}
                         aria-selected={isSelected}
                         data-node-key={row.key}
-                        draggable={!isRenaming}
+                        draggable={!isRenaming && isMultiSelected}
                         onDragStart={(e) => startInternalDrag(e, 'folder', folder.id)}
                         onDragEnd={() => {
+                          clearWorkspaceDragData();
                           setDraggedNodes([]);
                           setDropTargetId(null);
                         }}
@@ -1462,13 +1661,15 @@ export function SourcesExplorer() {
                         title={folder.name}
                         className={cn(
                           'relative flex h-7 cursor-pointer items-center gap-1.5 pr-2',
-                          isActiveRow
-                            ? 'bg-surface text-text-primary'
-                            : isKeyboardFocused
-                              ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
-                              : isContextTargeted
-                                ? 'bg-surface/50 text-text-primary'
-                                : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                          isMultiSelected
+                            ? 'bg-accent-subtle text-text-bright'
+                            : isActiveRow
+                              ? 'bg-surface text-text-primary'
+                              : isKeyboardFocused
+                                ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                                : isContextTargeted
+                                  ? 'bg-surface/50 text-text-primary'
+                                  : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
                         )}
                       >
                         {indentGuides}
@@ -1489,30 +1690,56 @@ export function SourcesExplorer() {
                           )}
                         </button>
 
-                        {isExpanded ? (
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        )}
+                        <div
+                          data-row-drag-handle="true"
+                          draggable={!isRenaming}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                            if (rowEl && e.dataTransfer.setDragImage) {
+                              e.dataTransfer.setDragImage(rowEl, 16, 14);
+                            }
+                            startInternalDrag(e, 'folder', folder.id);
+                          }}
+                          onDragEnd={() => {
+                            clearWorkspaceDragData();
+                            setDraggedNodes([]);
+                            setDropTargetId(null);
+                          }}
+                          className={cn(
+                            'flex min-w-0 items-center gap-1.5',
+                            isRenaming ? 'flex-1' : 'max-w-full'
+                          )}
+                        >
+                          {isExpanded ? (
+                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          ) : (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          )}
 
-                        {isRenaming ? (
-                          <InlineNameInput
-                            initialValue={folder.name}
-                            placeholder="Название папки"
-                            ariaLabel={`Переименовать папку ${folder.name}`}
-                            validate={validateFolderName}
-                            onCommit={(nextName) => {
-                              clearInlineAction();
-                              if (nextName !== folder.name) {
-                                void renameFolder(folder.id, nextName);
-                              }
-                            }}
-                            onCancel={() => clearInlineAction()}
-                          />
-                        ) : (
-                          <span className="min-w-0 flex-1 truncate text-xs">
-                            {folder.name}
-                          </span>
+                          {isRenaming ? (
+                            <InlineNameInput
+                              initialValue={folder.name}
+                              placeholder="Название папки"
+                              ariaLabel={`Переименовать папку ${folder.name}`}
+                              validate={validateFolderName}
+                              onCommit={(nextName) => {
+                                clearInlineAction();
+                                if (nextName !== folder.name) {
+                                  void renameFolder(folder.id, nextName);
+                                }
+                              }}
+                              onCancel={() => clearInlineAction()}
+                            />
+                          ) : (
+                            <span className="min-w-0 truncate text-xs">
+                              {folder.name}
+                            </span>
+                          )}
+                        </div>
+
+                        {!isRenaming && (
+                          <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
                         )}
                       </div>
                     );
@@ -1532,6 +1759,7 @@ export function SourcesExplorer() {
                           (selection.type === 'dataset' && selection.datasetId === ds.id)
                       );
                     const isFileHighlighted = isSelected || isCsvActive;
+                    const isMultiSelected = activeSelectionKeys.length > 1 && isSelected;
 
                     return (
                       <div
@@ -1544,9 +1772,10 @@ export function SourcesExplorer() {
                         aria-expanded={isCsv ? undefined : isExpanded}
                         aria-selected={isFileHighlighted}
                         data-node-key={row.key}
-                        draggable={!isRenaming}
+                        draggable={!isRenaming && isMultiSelected}
                         onDragStart={(e) => startInternalDrag(e, 'file', file.id)}
                         onDragEnd={() => {
+                          clearWorkspaceDragData();
                           setDraggedNodes([]);
                           setDropTargetId(null);
                         }}
@@ -1572,13 +1801,15 @@ export function SourcesExplorer() {
                         title={`${file.name} · ${file.extension.toUpperCase()} · ${totalRows.toLocaleString('ru-RU')} строк`}
                         className={cn(
                           'relative flex h-7 cursor-pointer items-center gap-1.5 pr-2',
-                          isFileHighlighted
-                            ? 'bg-surface text-text-primary'
-                            : isKeyboardFocused
-                              ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
-                              : isContextTargeted
-                                ? 'bg-surface/50 text-text-primary'
-                                : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                          isMultiSelected
+                            ? 'bg-accent-subtle text-text-bright'
+                            : isFileHighlighted
+                              ? 'bg-surface text-text-primary'
+                              : isKeyboardFocused
+                                ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                                : isContextTargeted
+                                  ? 'bg-surface/50 text-text-primary'
+                                  : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
                         )}
                       >
                         {indentGuides}
@@ -1609,32 +1840,58 @@ export function SourcesExplorer() {
                           </button>
                         )}
 
-                        {isCsv ? (
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        ) : (
-                          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
-                        )}
+                        <div
+                          data-row-drag-handle="true"
+                          draggable={!isRenaming}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                            if (rowEl && e.dataTransfer.setDragImage) {
+                              e.dataTransfer.setDragImage(rowEl, 16, 14);
+                            }
+                            startInternalDrag(e, 'file', file.id);
+                          }}
+                          onDragEnd={() => {
+                            clearWorkspaceDragData();
+                            setDraggedNodes([]);
+                            setDropTargetId(null);
+                          }}
+                          className={cn(
+                            'flex min-w-0 items-center gap-1.5',
+                            isRenaming ? 'flex-1' : 'max-w-full'
+                          )}
+                        >
+                          {isCsv ? (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          ) : (
+                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                          )}
 
-                        {isRenaming ? (
-                          <InlineNameInput
-                            initialValue={file.name}
-                            placeholder="Имя файла"
-                            selectStemOnly
-                            ariaLabel={`Переименовать файл ${file.name}`}
-                            validate={(raw) => validateAndNormalizeFileName(raw, file.extension)}
-                            onCommit={(nextName) => {
-                              clearInlineAction();
-                              if (nextName !== file.name) {
-                                void renameFile(file.id, nextName);
-                              }
-                            }}
-                            onCancel={() => clearInlineAction()}
-                          />
-                        ) : (
-                          <>
-                            <span className="min-w-0 flex-1 truncate text-xs">
+                          {isRenaming ? (
+                            <InlineNameInput
+                              initialValue={file.name}
+                              placeholder="Имя файла"
+                              selectStemOnly
+                              ariaLabel={`Переименовать файл ${file.name}`}
+                              validate={(raw) => validateAndNormalizeFileName(raw, file.extension)}
+                              onCommit={(nextName) => {
+                                clearInlineAction();
+                                if (nextName !== file.name) {
+                                  void renameFile(file.id, nextName);
+                                }
+                              }}
+                              onCancel={() => clearInlineAction()}
+                            />
+                          ) : (
+                            <span className="min-w-0 truncate text-xs">
                               {file.name}
                             </span>
+                          )}
+                        </div>
+
+                        {!isRenaming && (
+                          <>
+                            <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
                             <span className="shrink-0 font-mono text-[0.625rem] tabular-nums text-text-muted">
                               {isCsv ? `${totalRows}` : `${fileDatasets.length}л`}
                             </span>
@@ -1648,6 +1905,7 @@ export function SourcesExplorer() {
                   const { dataset } = row;
                   const isActiveTab = activeTabId === dataset.id;
                   const isHighlighted = isSelected || isActiveTab;
+                  const isMultiSelected = activeSelectionKeys.length > 1 && isSelected;
 
                   return (
                     <div
@@ -1659,32 +1917,59 @@ export function SourcesExplorer() {
                       role="treeitem"
                       aria-selected={isHighlighted}
                       data-node-key={row.key}
+                      draggable={isMultiSelected}
+                      onDragStart={(e) => startInternalDrag(e, 'dataset', dataset.id)}
+                      onDragEnd={() => {
+                        clearWorkspaceDragData();
+                        setDraggedNodes([]);
+                        setDropTargetId(null);
+                      }}
                       onClick={(e) => handleNodeClick(row, e)}
                       onDoubleClick={(e) => handleNodeDoubleClick(row, e)}
                       style={{ paddingLeft: `${(6 + row.depth * 14) / 16}rem` }}
                       title={`${dataset.name} · ${dataset.rowCount.toLocaleString('ru-RU')} строк`}
                       className={cn(
-                        'relative flex h-7 cursor-pointer items-center justify-between gap-2 pr-2',
-                        isHighlighted
-                          ? 'bg-surface text-text-primary'
-                          : isKeyboardFocused
-                            ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
-                            : isContextTargeted
-                              ? 'bg-surface/50 text-text-primary'
-                              : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
+                        'relative flex h-7 cursor-pointer items-center gap-1.5 pr-2',
+                        isMultiSelected
+                          ? 'bg-accent-subtle text-text-bright'
+                          : isHighlighted
+                            ? 'bg-surface text-text-primary'
+                            : isKeyboardFocused
+                              ? 'bg-surface/40 text-text-primary shadow-[inset_0_0_0_1px_var(--border-default)]'
+                              : isContextTargeted
+                                ? 'bg-surface/50 text-text-primary'
+                                : 'text-text-secondary hover:bg-surface/50 hover:text-text-primary'
                       )}
                     >
                       {indentGuides}
-                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span
-                          className="flex h-4 w-4 shrink-0 items-center justify-center"
-                          aria-hidden="true"
-                        >
-                          <span className="h-1.5 w-1.5 rounded-full bg-text-muted/65" />
-                        </span>
-                        <Table2 className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-                        <span className="truncate text-xs">{dataset.name}</span>
+                      <span
+                        className="flex h-4 w-4 shrink-0 items-center justify-center"
+                        aria-hidden="true"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-text-muted/65" />
                       </span>
+                      <div
+                        data-row-drag-handle="true"
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          const rowEl = e.currentTarget.closest<HTMLElement>('[data-node-key]');
+                          if (rowEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(rowEl, 16, 14);
+                          }
+                          startInternalDrag(e, 'dataset', dataset.id);
+                        }}
+                        onDragEnd={() => {
+                          clearWorkspaceDragData();
+                          setDraggedNodes([]);
+                          setDropTargetId(null);
+                        }}
+                        className="flex min-w-0 max-w-full items-center gap-1.5"
+                      >
+                        <Table2 className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                        <span className="min-w-0 truncate text-xs">{dataset.name}</span>
+                      </div>
+                      <div className="min-w-3 flex-1 self-stretch" aria-hidden="true" />
                       <span className="shrink-0 font-mono text-[0.625rem] tabular-nums text-text-muted">
                         {dataset.rowCount.toLocaleString('ru-RU')}
                       </span>

@@ -34,9 +34,17 @@ export interface OpenReportTab {
   docId: string;
   projectId: string;
   title: string;
+  pinned?: boolean;
 }
 
 export type ReportsViewMode = 'split' | 'editor' | 'preview';
+
+export interface ReportEditorGroup {
+  id: string;
+  tabs: OpenReportTab[];
+  activeTabId: string | null;
+  viewMode?: ReportsViewMode;
+}
 
 export type ReportsSelection =
   | { type: 'none' }
@@ -46,6 +54,8 @@ export type ReportsSelection =
 export interface StoredProjectReportsUiState {
   openTabs: OpenReportTab[];
   activeTabId: string | null;
+  editorGroups?: ReportEditorGroup[];
+  activeGroupId?: string | null;
   expandedFolderIds: Record<string, boolean>;
   viewMode: ReportsViewMode;
 }

@@ -9,6 +9,8 @@ interface PanelSplitterProps {
   min: number;
   max: number;
   invertDelta?: boolean;
+  className?: string;
+  onDraggingChange?: (dragging: boolean) => void;
   onResize: (nextSize: number) => void;
 }
 
@@ -19,6 +21,8 @@ export function PanelSplitter({
   min,
   max,
   invertDelta = false,
+  className,
+  onDraggingChange,
   onResize,
 }: PanelSplitterProps) {
   const uiScale = useWorkspaceStore((state) => state.uiScale);
@@ -35,6 +39,7 @@ export function PanelSplitter({
     startCoordRef.current = isVertical ? event.clientX : event.clientY;
     startValueRef.current = value;
     setDragging(true);
+    onDraggingChange?.(true);
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -51,6 +56,7 @@ export function PanelSplitter({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setDragging(false);
+    onDraggingChange?.(false);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -74,6 +80,10 @@ export function PanelSplitter({
     }
   };
 
+  const hasCustomSize = isVertical
+    ? /(?:^|\s)!?w-/.test(className ?? '')
+    : /(?:^|\s)!?h-/.test(className ?? '');
+
   return (
     <div
       role="separator"
@@ -82,7 +92,7 @@ export function PanelSplitter({
       aria-orientation={orientation}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={value}
+      aria-valuenow={Math.round(value)}
       data-dragging={dragging ? 'true' : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -90,10 +100,12 @@ export function PanelSplitter({
       onPointerCancel={handlePointerEnd}
       onKeyDown={handleKeyDown}
       className={cn(
-        'focus-ring group relative shrink-0 select-none touch-none outline-none',
+        'focus-ring group shrink-0 select-none touch-none outline-none',
+        !className?.includes('absolute') && 'relative',
         isVertical
-          ? 'w-2 cursor-col-resize self-stretch'
-          : 'h-2 cursor-row-resize w-full'
+          ? cn(!hasCustomSize && 'w-2', 'cursor-col-resize self-stretch')
+          : cn(!hasCustomSize && 'h-2', 'w-full cursor-row-resize'),
+        className
       )}
     >
       <span

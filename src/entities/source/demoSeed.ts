@@ -265,12 +265,13 @@ function buildMolRows(count: number, seedOffset: number, baseDateIso: string): S
   for (let i = 0; i < count; i += 1) {
     const idx = i + seedOffset;
     const rowDate = new Date(baseDate.getTime() - (idx % 20) * 24 * 60 * 60 * 1000);
+    const baseCustodian = CUSTODIANS[idx % CUSTODIANS.length] ?? `Участок ${idx + 1}`;
     rows.push({
       rowNumber: i + 1,
       originalRowIndex: i + 2,
       cells: {
         col_0: `UCH-${String(101 + idx).padStart(4, '0')}`,
-        col_1: CUSTODIANS[idx % CUSTODIANS.length] ?? `Участок ${idx + 1}`,
+        col_1: i < CUSTODIANS.length ? baseCustodian : `${baseCustodian} · секция ${i + 1}`,
         col_2: zones[idx % zones.length] ?? 'Зона А',
         col_3: 50 + ((idx * 15) % 450),
         col_4: `${DATE_ISO_PREFIX}${rowDate.toISOString()}`,

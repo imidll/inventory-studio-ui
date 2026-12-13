@@ -7,6 +7,7 @@ import {
   type SourceCellValue,
   type SourceDataset,
   type SourceDatasetRow,
+  type SourceEditorGroup,
   type SourceFile,
   type SourceFolder,
   type SourcesFeedbackEntry,
@@ -14,6 +15,7 @@ import {
   type SourcesSelection,
 } from '@/entities/source/types';
 import type { BatchCommitResult } from '@/features/sources/lib/importService';
+import type { DropPlacement } from '@/features/workspace/workspaceDrag';
 import { useProjectsStore } from '@/store/projectsStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
@@ -33,6 +35,9 @@ interface ImportDialogState {
   pendingFiles: File[];
 }
 
+const DEFAULT_SOURCE_GROUP_ID = 'sgrp-main';
+const MAX_EDITOR_GROUPS = 2;
+
 let nativeFilePickerHandler: ((targetFolderId: string | null) => void) | null = null;
 let inlineActionSeq = 1;
 
@@ -46,6 +51,8 @@ interface SourcesState {
   rowsCache: Record<string, SourceDatasetRow[]>;
   loadingDatasetIds: Record<string, boolean>;
   dirtyDatasetIds: Record<string, boolean>;
+  editorGroups: SourceEditorGroup[];
+  activeGroupId: string;
   openTabs: OpenSourceTab[];
   activeTabId: string | null;
   expandedFolderIds: Record<string, boolean>;
@@ -69,10 +76,21 @@ interface SourcesState {
   loadForProject: (project: Project) => Promise<void>;
   clearProjectContext: () => void;
   loadDatasetRows: (datasetId: string) => Promise<void>;
-  openDatasetTab: (datasetId: string) => void;
+  setActiveGroup: (groupId: string) => void;
+  openDatasetTab: (datasetId: string, groupId?: string) => void;
+  openDatasetTabs: (datasetIds: string[], groupId?: string) => void;
+  dropDatasetsToGroup: (
+    datasetIds: string[],
+    targetGroupId: string,
+    placement: DropPlacement,
+    sourceGroupId?: string
+  ) => void;
   selectTab: (datasetId: string) => void;
+  selectTabInGroup: (groupId: string, datasetId: string) => void;
   closeTab: (datasetId: string) => void;
+  closeTabInGroup: (groupId: string, datasetId: string) => void;
   closeOtherTabs: (datasetId: string) => void;
+  closeOtherTabsInGroup: (groupId: string, datasetId: string) => void;
   setSelection: (selection: SourcesSelection) => void;
   toggleFolderExpanded: (folderId: string) => void;
   setFolderExpanded: (folderId: string, expanded: boolean) => void;
@@ -132,6 +150,65 @@ interface SourcesState {
   clearFeedback: () => void;
 }
 
+function createEmptySourceGroup(): SourceEditorGroup {
+  return {
+    id: DEFAULT_SOURCE_GROUP_ID,
+    tabs: [],
+    activeTabId: null,
+  };
+}
+
+function normalizeSourceGroups(
+  groups: SourceEditorGroup[],
+  preferredActiveGroupId: string | null
+): {
+  editorGroups: SourceEditorGroup[];
+  activeGroupId: string;
+  openTabs: OpenSourceTab[];
+  activeTabId: string | null;
+} {
+  const nonEmpty = groups.filter((g) => g.tabs.length > 0);
+  const cappedGroups: SourceEditorGroup[] = [];
+  for (const group of nonEmpty) {
+    if (cappedGroups.length < MAX_EDITOR_GROUPS) {
+      cappedGroups.push({
+        ...group,
+        tabs: [...group.tabs],
+      });
+    } else {
+      const lastGroup = cappedGroups[cappedGroups.length - 1]!;
+      const existingIds = new Set(lastGroup.tabs.map((t) => t.datasetId));
+      for (const tab of group.tabs) {
+        if (!existingIds.has(tab.datasetId)) {
+          lastGroup.tabs.push({ ...tab, pinned: true });
+          existingIds.add(tab.datasetId);
+        }
+      }
+    }
+  }
+
+  const normalized =
+    cappedGroups.length > 0
+      ? cappedGroups.map((g) => ({
+          ...g,
+          activeTabId:
+            g.activeTabId && g.tabs.some((t) => t.datasetId === g.activeTabId)
+              ? g.activeTabId
+              : g.tabs[0]?.datasetId ?? null,
+        }))
+      : [createEmptySourceGroup()];
+
+  const activeGroup =
+    normalized.find((g) => g.id === preferredActiveGroupId) ?? normalized[0]!;
+
+  return {
+    editorGroups: normalized,
+    activeGroupId: activeGroup.id,
+    openTabs: activeGroup.tabs,
+    activeTabId: activeGroup.activeTabId,
+  };
+}
+
 let persistUiTimer: ReturnType<typeof setTimeout> | null = null;
 
 function persistUiSnapshot(state: SourcesState): void {
@@ -140,6 +217,8 @@ function persistUiSnapshot(state: SourcesState): void {
   const payload = {
     openTabs: state.openTabs,
     activeTabId: state.activeTabId,
+    editorGroups: state.editorGroups,
+    activeGroupId: state.activeGroupId,
     expandedFolderIds: state.expandedFolderIds,
     expandedFileIds: state.expandedFileIds,
   };
@@ -179,6 +258,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   rowsCache: {},
   loadingDatasetIds: {},
   dirtyDatasetIds: {},
+  editorGroups: [createEmptySourceGroup()],
+  activeGroupId: DEFAULT_SOURCE_GROUP_ID,
   openTabs: [],
   activeTabId: null,
   expandedFolderIds: {},
@@ -210,6 +291,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       rowsCache: {},
       loadingDatasetIds: {},
       dirtyDatasetIds: {},
+      editorGroups: [createEmptySourceGroup()],
+      activeGroupId: DEFAULT_SOURCE_GROUP_ID,
       openTabs: [],
       activeTabId: null,
       expandedFolderIds: {},
@@ -232,6 +315,26 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
 
       const uiState = sourceRepository.loadProjectUiState(project.id);
 
+      const rawGroups: SourceEditorGroup[] =
+        uiState.editorGroups && uiState.editorGroups.length > 0
+          ? uiState.editorGroups.map((g, idx) => ({
+              id: g.id || (idx === 0 ? DEFAULT_SOURCE_GROUP_ID : createSourceId('sgrp')),
+              tabs: g.tabs ?? [],
+              activeTabId: g.activeTabId,
+            }))
+          : [
+              {
+                id: DEFAULT_SOURCE_GROUP_ID,
+                tabs: uiState.openTabs,
+                activeTabId: uiState.activeTabId,
+              },
+            ];
+
+      const synced = normalizeSourceGroups(
+        rawGroups,
+        uiState.activeGroupId ?? DEFAULT_SOURCE_GROUP_ID
+      );
+
       // Default initial expansion for demo projects on first visit so structure is immediately scannable
       let expandedFolderIds = uiState.expandedFolderIds;
       let expandedFileIds = uiState.expandedFileIds;
@@ -245,17 +348,20 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
         expandedFileIds = firstBook ? { [firstBook.id]: true } : {};
       }
 
-      const activeTabId = uiState.activeTabId;
-      const initialSelection: SourcesSelection = activeTabId
-        ? { type: 'dataset', datasetId: activeTabId }
-        : { type: 'none' };
+      const activeTabId = synced.activeTabId;
+      const initialSelection: SourcesSelection =
+        activeTabId && snapshot.datasets.some((ds) => ds.id === activeTabId)
+          ? { type: 'dataset', datasetId: activeTabId }
+          : { type: 'none' };
 
       set({
         loading: false,
         folders: snapshot.folders,
         files: snapshot.files,
         datasets: snapshot.datasets,
-        openTabs: uiState.openTabs,
+        editorGroups: synced.editorGroups,
+        activeGroupId: synced.activeGroupId,
+        openTabs: synced.openTabs,
         activeTabId,
         expandedFolderIds,
         expandedFileIds,
@@ -264,11 +370,23 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
 
       syncProjectMetrics(project.id, snapshot.files, snapshot.datasets);
 
+      const groupActiveIds = new Set(
+        synced.editorGroups
+          .map((g) => g.activeTabId)
+          .filter((id): id is string => Boolean(id) && snapshot.datasets.some((ds) => ds.id === id))
+      );
+
       if (activeTabId && snapshot.datasets.some((ds) => ds.id === activeTabId)) {
         await get().loadDatasetRows(activeTabId);
       }
 
-      const remainingDatasets = snapshot.datasets.filter((ds) => ds.id !== activeTabId);
+      for (const dsId of groupActiveIds) {
+        if (dsId !== activeTabId) {
+          void get().loadDatasetRows(dsId);
+        }
+      }
+
+      const remainingDatasets = snapshot.datasets.filter((ds) => !groupActiveIds.has(ds.id));
       if (remainingDatasets.length > 0) {
         void Promise.all(
           remainingDatasets.map(async (ds) => {
@@ -318,6 +436,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
       rowsCache: {},
       loadingDatasetIds: {},
       dirtyDatasetIds: {},
+      editorGroups: [createEmptySourceGroup()],
+      activeGroupId: DEFAULT_SOURCE_GROUP_ID,
       openTabs: [],
       activeTabId: null,
       expandedFolderIds: {},
@@ -366,32 +486,82 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     }
   },
 
-  openDatasetTab: (datasetId) => {
+  setActiveGroup: (groupId) => {
+    const state = get();
+    const target = state.editorGroups.find((g) => g.id === groupId);
+    if (!target) return;
+    if (state.activeGroupId === groupId) return;
+
+    const synced = normalizeSourceGroups(state.editorGroups, groupId);
+    const exists =
+      synced.activeTabId !== null &&
+      state.datasets.some((d) => d.id === synced.activeTabId);
+
+    set((prev) => ({
+      editorGroups: synced.editorGroups,
+      activeGroupId: synced.activeGroupId,
+      openTabs: synced.openTabs,
+      activeTabId: synced.activeTabId,
+      selection:
+        exists && synced.activeTabId
+          ? { type: 'dataset', datasetId: synced.activeTabId }
+          : prev.selection,
+      selectedRowNumbers: [],
+      focusedRowNumber: null,
+      filteredRowNumbers: [],
+    }));
+    persistUiSnapshot(get());
+    if (exists && synced.activeTabId) {
+      void get().loadDatasetRows(synced.activeTabId);
+    }
+  },
+
+  openDatasetTab: (datasetId, groupId) => {
     const state = get();
     const dataset = state.datasets.find((d) => d.id === datasetId);
     if (!dataset) return;
     const file = state.files.find((f) => f.id === dataset.fileId);
 
-    const existing = state.openTabs.some((t) => t.datasetId === datasetId);
-    const preservedTabs = state.openTabs.filter(
-      (t) => Boolean(state.dirtyDatasetIds[t.datasetId]) || t.datasetId === datasetId
-    );
-    const nextTabs: OpenSourceTab[] = existing
-      ? preservedTabs
-      : [
-          ...preservedTabs,
-          {
-            datasetId: dataset.id,
-            projectId: dataset.projectId,
-            title: file?.extension === 'csv' ? file.name : dataset.name,
-            fileName: file?.name ?? 'Источник',
-            fileId: dataset.fileId,
-          },
-        ];
+    const targetGroupId =
+      (groupId && state.editorGroups.some((g) => g.id === groupId) ? groupId : null) ??
+      state.activeGroupId;
+
+    const nextGroups = state.editorGroups.map((group) => {
+      if (group.id !== targetGroupId) return group;
+      const existing = group.tabs.some((t) => t.datasetId === datasetId);
+      const preservedTabs = group.tabs.filter(
+        (t) =>
+          Boolean(t.pinned) ||
+          Boolean(state.dirtyDatasetIds[t.datasetId]) ||
+          t.datasetId === datasetId
+      );
+      const nextGroupTabs: OpenSourceTab[] = existing
+        ? preservedTabs
+        : [
+            ...preservedTabs,
+            {
+              datasetId: dataset.id,
+              projectId: dataset.projectId,
+              title: file?.extension === 'csv' ? file.name : dataset.name,
+              fileName: file?.name ?? 'Источник',
+              fileId: dataset.fileId,
+              pinned: false,
+            },
+          ];
+      return {
+        ...group,
+        tabs: nextGroupTabs,
+        activeTabId: datasetId,
+      };
+    });
+
+    const synced = normalizeSourceGroups(nextGroups, targetGroupId);
 
     set((prev) => ({
-      openTabs: nextTabs,
-      activeTabId: datasetId,
+      editorGroups: synced.editorGroups,
+      activeGroupId: synced.activeGroupId,
+      openTabs: synced.openTabs,
+      activeTabId: synced.activeTabId,
       selection: { type: 'dataset', datasetId },
       selectedRowNumbers: [],
       focusedRowNumber: null,
@@ -406,11 +576,255 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     void get().loadDatasetRows(datasetId);
   },
 
+  openDatasetTabs: (datasetIds, groupId) => {
+    const state = get();
+    const datasetMap = new Map(state.datasets.map((d) => [d.id, d]));
+    const fileMap = new Map(state.files.map((f) => [f.id, f]));
+    const uniqueDatasets = datasetIds
+      .map((id) => datasetMap.get(id))
+      .filter((d): d is SourceDataset => Boolean(d));
+    if (uniqueDatasets.length === 0) return;
+
+    const targetGroupId =
+      (groupId && state.editorGroups.some((g) => g.id === groupId) ? groupId : null) ??
+      state.activeGroupId;
+    const lastDs = uniqueDatasets[uniqueDatasets.length - 1]!;
+
+    const nextGroups = state.editorGroups.map((group) => {
+      if (group.id !== targetGroupId) return group;
+      const preservedTabs = group.tabs.map((t) => ({
+        ...t,
+        pinned: true,
+      }));
+      const existingIds = new Set(preservedTabs.map((t) => t.datasetId));
+      const appendedTabs: OpenSourceTab[] = uniqueDatasets
+        .filter((ds) => !existingIds.has(ds.id))
+        .map((ds) => {
+          const file = fileMap.get(ds.fileId);
+          return {
+            datasetId: ds.id,
+            projectId: ds.projectId,
+            title: file?.extension === 'csv' ? file.name : ds.name,
+            fileName: file?.name ?? 'Источник',
+            fileId: ds.fileId,
+            pinned: true,
+          };
+        });
+      return {
+        ...group,
+        tabs: [...preservedTabs, ...appendedTabs],
+        activeTabId: lastDs.id,
+      };
+    });
+
+    const synced = normalizeSourceGroups(nextGroups, targetGroupId);
+
+    set((prev) => {
+      const nextExpandedFiles = { ...prev.expandedFileIds };
+      for (const ds of uniqueDatasets) {
+        const file = fileMap.get(ds.fileId);
+        if (file && file.extension !== 'csv') {
+          nextExpandedFiles[file.id] = true;
+        }
+      }
+      return {
+        editorGroups: synced.editorGroups,
+        activeGroupId: synced.activeGroupId,
+        openTabs: synced.openTabs,
+        activeTabId: synced.activeTabId,
+        selection: { type: 'dataset', datasetId: lastDs.id },
+        selectedRowNumbers: [],
+        focusedRowNumber: null,
+        filteredRowNumbers: [],
+        expandedFileIds: nextExpandedFiles,
+      };
+    });
+
+    persistUiSnapshot(get());
+    for (const ds of uniqueDatasets) {
+      void get().loadDatasetRows(ds.id);
+    }
+  },
+
+  dropDatasetsToGroup: (datasetIds, targetGroupId, placement, sourceGroupId) => {
+    const state = get();
+    const datasetMap = new Map(state.datasets.map((d) => [d.id, d]));
+    const fileMap = new Map(state.files.map((f) => [f.id, f]));
+    const uniqueDatasets = datasetIds
+      .map((id) => datasetMap.get(id))
+      .filter((d): d is SourceDataset => Boolean(d));
+    if (uniqueDatasets.length === 0) return;
+
+    const targetGroupIdx = state.editorGroups.findIndex((g) => g.id === targetGroupId);
+    const resolvedTargetIdx = targetGroupIdx >= 0 ? targetGroupIdx : 0;
+    const targetGroup = state.editorGroups[resolvedTargetIdx] ?? createEmptySourceGroup();
+    const lastDs = uniqueDatasets[uniqueDatasets.length - 1]!;
+    const datasetIdSet = new Set(uniqueDatasets.map((d) => d.id));
+
+    const toPinnedTab = (ds: SourceDataset): OpenSourceTab => {
+      const file = fileMap.get(ds.fileId);
+      return {
+        datasetId: ds.id,
+        projectId: ds.projectId,
+        title: file?.extension === 'csv' ? file.name : ds.name,
+        fileName: file?.name ?? 'Источник',
+        fileId: ds.fileId,
+        pinned: true,
+      };
+    };
+
+    let workingGroups = state.editorGroups.map((g) => ({
+      ...g,
+      tabs: [...g.tabs],
+    }));
+
+    const activeNonEmptyCount = workingGroups.filter((g) => g.tabs.length > 0).length;
+    const effectivePlacement: DropPlacement =
+      activeNonEmptyCount >= MAX_EDITOR_GROUPS ? 'center' : placement;
+
+    if (effectivePlacement === 'center') {
+      if (sourceGroupId && sourceGroupId === targetGroup.id) {
+        return;
+      }
+
+      if (sourceGroupId) {
+        workingGroups = workingGroups.map((g) =>
+          g.id === sourceGroupId
+            ? { ...g, tabs: g.tabs.filter((t) => !datasetIdSet.has(t.datasetId)) }
+            : g
+        );
+      }
+
+      workingGroups = workingGroups.map((g) => {
+        if (g.id !== targetGroup.id) return g;
+        const promotedTabs = g.tabs.map((t) => ({ ...t, pinned: true }));
+        const existingIds = new Set(promotedTabs.map((t) => t.datasetId));
+        const appended = uniqueDatasets
+          .filter((ds) => !existingIds.has(ds.id))
+          .map(toPinnedTab);
+        return {
+          ...g,
+          tabs: [...promotedTabs, ...appended],
+          activeTabId: lastDs.id,
+        };
+      });
+
+      const synced = normalizeSourceGroups(workingGroups, targetGroup.id);
+      set((prev) => {
+        const nextExpandedFiles = { ...prev.expandedFileIds };
+        for (const ds of uniqueDatasets) {
+          const file = fileMap.get(ds.fileId);
+          if (file && file.extension !== 'csv') {
+            nextExpandedFiles[file.id] = true;
+          }
+        }
+        return {
+          editorGroups: synced.editorGroups,
+          activeGroupId: synced.activeGroupId,
+          openTabs: synced.openTabs,
+          activeTabId: synced.activeTabId,
+          selection: { type: 'dataset', datasetId: lastDs.id },
+          selectedRowNumbers: [],
+          focusedRowNumber: null,
+          filteredRowNumbers: [],
+          expandedFileIds: nextExpandedFiles,
+        };
+      });
+      persistUiSnapshot(get());
+      for (const ds of uniqueDatasets) {
+        void get().loadDatasetRows(ds.id);
+      }
+      return;
+    }
+
+    // Side split ('left' | 'right') — only allowed when < MAX_EDITOR_GROUPS (2)
+    if (
+      sourceGroupId === targetGroup.id &&
+      targetGroup.tabs.every((t) => datasetIdSet.has(t.datasetId))
+    ) {
+      return;
+    }
+
+    if (activeNonEmptyCount === 0) {
+      get().openDatasetTabs(
+        uniqueDatasets.map((d) => d.id),
+        targetGroup.id
+      );
+      return;
+    }
+
+    if (sourceGroupId) {
+      workingGroups = workingGroups.map((g) =>
+        g.id === sourceGroupId
+          ? { ...g, tabs: g.tabs.filter((t) => !datasetIdSet.has(t.datasetId)) }
+          : g
+      );
+    }
+
+    const newGroupId = createSourceId('sgrp');
+    const newGroup: SourceEditorGroup = {
+      id: newGroupId,
+      tabs: uniqueDatasets.map(toPinnedTab),
+      activeTabId: lastDs.id,
+    };
+    const insertIdx = effectivePlacement === 'left' ? resolvedTargetIdx : resolvedTargetIdx + 1;
+    workingGroups.splice(insertIdx, 0, newGroup);
+    const nextFocusGroupId = newGroupId;
+
+    const synced = normalizeSourceGroups(workingGroups, nextFocusGroupId);
+    set((prev) => {
+      const nextExpandedFiles = { ...prev.expandedFileIds };
+      for (const ds of uniqueDatasets) {
+        const file = fileMap.get(ds.fileId);
+        if (file && file.extension !== 'csv') {
+          nextExpandedFiles[file.id] = true;
+        }
+      }
+      return {
+        editorGroups: synced.editorGroups,
+        activeGroupId: synced.activeGroupId,
+        openTabs: synced.openTabs,
+        activeTabId: synced.activeTabId,
+        selection: { type: 'dataset', datasetId: lastDs.id },
+        selectedRowNumbers: [],
+        focusedRowNumber: null,
+        filteredRowNumbers: [],
+        expandedFileIds: nextExpandedFiles,
+      };
+    });
+    persistUiSnapshot(get());
+    for (const ds of uniqueDatasets) {
+      void get().loadDatasetRows(ds.id);
+    }
+  },
+
   selectTab: (datasetId) => {
-    const existsInDatasets = get().datasets.some((d) => d.id === datasetId);
+    get().selectTabInGroup(get().activeGroupId, datasetId);
+  },
+
+  selectTabInGroup: (groupId, datasetId) => {
+    const state = get();
+    const existsInDatasets = state.datasets.some((d) => d.id === datasetId);
+    const nextGroups = state.editorGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      return {
+        ...g,
+        tabs: g.tabs.filter(
+          (t) =>
+            Boolean(t.pinned) ||
+            Boolean(state.dirtyDatasetIds[t.datasetId]) ||
+            t.datasetId === datasetId
+        ),
+        activeTabId: datasetId,
+      };
+    });
+    const synced = normalizeSourceGroups(nextGroups, groupId);
     set({
-      activeTabId: datasetId,
-      selection: existsInDatasets ? { type: 'dataset', datasetId } : get().selection,
+      editorGroups: synced.editorGroups,
+      activeGroupId: synced.activeGroupId,
+      openTabs: synced.openTabs,
+      activeTabId: synced.activeTabId,
+      selection: existsInDatasets ? { type: 'dataset', datasetId } : state.selection,
       selectedRowNumbers: [],
       focusedRowNumber: null,
       filteredRowNumbers: [],
@@ -422,16 +836,39 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   },
 
   closeTab: (datasetId) => {
+    get().closeTabInGroup(get().activeGroupId, datasetId);
+  },
+
+  closeTabInGroup: (groupId, datasetId) => {
     const state = get();
-    const idx = state.openTabs.findIndex((t) => t.datasetId === datasetId);
+    const group = state.editorGroups.find((g) => g.id === groupId);
+    if (!group) return;
+    const idx = group.tabs.findIndex((t) => t.datasetId === datasetId);
     if (idx < 0) return;
 
-    const nextTabs = state.openTabs.filter((t) => t.datasetId !== datasetId);
-    let nextActiveTabId = state.activeTabId;
-    if (state.activeTabId === datasetId) {
-      const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)] ?? null;
-      nextActiveTabId = fallback ? fallback.datasetId : null;
+    const nextGroupTabs = group.tabs.filter((t) => t.datasetId !== datasetId);
+    let nextGroupActiveTabId = group.activeTabId;
+    if (group.activeTabId === datasetId) {
+      const fallback = nextGroupTabs[Math.min(idx, nextGroupTabs.length - 1)] ?? null;
+      nextGroupActiveTabId = fallback ? fallback.datasetId : null;
     }
+
+    const nextGroups = state.editorGroups.map((g) =>
+      g.id === groupId
+        ? { ...g, tabs: nextGroupTabs, activeTabId: nextGroupActiveTabId }
+        : g
+    );
+
+    const groupIdx = state.editorGroups.findIndex((g) => g.id === groupId);
+    let preferredGroupId = groupId;
+    if (nextGroupTabs.length === 0 && state.editorGroups.length > 1) {
+      const neighbor =
+        state.editorGroups[groupIdx - 1] ?? state.editorGroups[groupIdx + 1] ?? null;
+      if (neighbor) preferredGroupId = neighbor.id;
+    }
+
+    const synced = normalizeSourceGroups(nextGroups, preferredGroupId);
+    const nextActiveTabId = synced.activeTabId;
 
     const nextSelection: SourcesSelection =
       nextActiveTabId && state.datasets.some((d) => d.id === nextActiveTabId)
@@ -440,16 +877,23 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
           ? { type: 'none' }
           : state.selection;
 
+    const stillOpenElsewhere = synced.editorGroups.some((g) =>
+      g.tabs.some((t) => t.datasetId === datasetId)
+    );
     const wasDirty = Boolean(state.dirtyDatasetIds[datasetId]);
     const nextDirty = { ...state.dirtyDatasetIds };
-    delete nextDirty[datasetId];
     const nextCache = { ...state.rowsCache };
-    if (wasDirty) {
-      delete nextCache[datasetId];
+    if (!stillOpenElsewhere) {
+      delete nextDirty[datasetId];
+      if (wasDirty) {
+        delete nextCache[datasetId];
+      }
     }
 
     set({
-      openTabs: nextTabs,
+      editorGroups: synced.editorGroups,
+      activeGroupId: synced.activeGroupId,
+      openTabs: synced.openTabs,
       activeTabId: nextActiveTabId,
       selection: nextSelection,
       dirtyDatasetIds: nextDirty,
@@ -466,17 +910,31 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   },
 
   closeOtherTabs: (datasetId) => {
+    get().closeOtherTabsInGroup(get().activeGroupId, datasetId);
+  },
+
+  closeOtherTabsInGroup: (groupId, datasetId) => {
     const state = get();
-    const keepIds = new Set<string>([datasetId]);
-    for (const tab of state.openTabs) {
-      if (state.dirtyDatasetIds[tab.datasetId]) {
-        keepIds.add(tab.datasetId);
+    const nextGroups = state.editorGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      const keepIds = new Set<string>([datasetId]);
+      for (const tab of g.tabs) {
+        if (state.dirtyDatasetIds[tab.datasetId]) {
+          keepIds.add(tab.datasetId);
+        }
       }
-    }
-    const nextTabs = state.openTabs.filter((t) => keepIds.has(t.datasetId));
+      return {
+        ...g,
+        tabs: g.tabs.filter((t) => keepIds.has(t.datasetId)),
+        activeTabId: datasetId,
+      };
+    });
+    const synced = normalizeSourceGroups(nextGroups, groupId);
     set({
-      openTabs: nextTabs,
-      activeTabId: datasetId,
+      editorGroups: synced.editorGroups,
+      activeGroupId: synced.activeGroupId,
+      openTabs: synced.openTabs,
+      activeTabId: synced.activeTabId,
       selection: state.datasets.some((d) => d.id === datasetId)
         ? { type: 'dataset', datasetId }
         : state.selection,
@@ -925,20 +1383,29 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     if (!trimmed) return;
     try {
       await sourceRepository.renameFile(fileId, trimmed);
-      set((prev) => ({
-        files: prev.files
-          .map((f) => (f.id === fileId ? { ...f, name: trimmed } : f))
-          .sort((a, b) => a.name.localeCompare(b.name, 'ru')),
-        openTabs: prev.openTabs.map((tab) => {
+      set((prev) => {
+        const file = prev.files.find((f) => f.id === fileId);
+        const updateTab = (tab: OpenSourceTab): OpenSourceTab => {
           if (tab.fileId !== fileId) return tab;
-          const file = prev.files.find((f) => f.id === fileId);
           return {
             ...tab,
             fileName: trimmed,
             title: file?.extension === 'csv' ? trimmed : tab.title,
           };
-        }),
-      }));
+        };
+        const nextGroups = prev.editorGroups.map((g) => ({
+          ...g,
+          tabs: g.tabs.map(updateTab),
+        }));
+        const synced = normalizeSourceGroups(nextGroups, prev.activeGroupId);
+        return {
+          files: prev.files
+            .map((f) => (f.id === fileId ? { ...f, name: trimmed } : f))
+            .sort((a, b) => a.name.localeCompare(b.name, 'ru')),
+          editorGroups: synced.editorGroups,
+          openTabs: synced.openTabs,
+        };
+      });
       persistUiSnapshot(get());
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Ошибка переименования файла.';

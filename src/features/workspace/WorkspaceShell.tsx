@@ -19,6 +19,16 @@ import {
 } from '@/features/reports/components/ReportsExplorer';
 import { ReportsInspector } from '@/features/reports/components/ReportsInspector';
 import { ReportsMainWorkspace } from '@/features/reports/components/ReportsMainWorkspace';
+import {
+  AuditBottomPanel,
+  AuditBottomPanelHeaderTabs,
+} from '@/features/audit/components/AuditBottomPanel';
+import {
+  AuditExplorer,
+  AuditExplorerHeaderActions,
+} from '@/features/audit/components/AuditExplorer';
+import { AuditInspector } from '@/features/audit/components/AuditInspector';
+import { AuditMainWorkspace } from '@/features/audit/components/AuditMainWorkspace';
 import { ActivityBar } from '@/features/workspace/ActivityBar';
 import { AppFooter } from '@/features/workspace/AppFooter';
 import { AppTopBar } from '@/features/workspace/AppTopBar';
@@ -27,6 +37,7 @@ import { ExplorerPanel } from '@/features/workspace/ExplorerPanel';
 import { InspectorPanel } from '@/features/workspace/InspectorPanel';
 import { MainWorkspace } from '@/features/workspace/MainWorkspace';
 import { PanelSplitter } from '@/features/workspace/PanelSplitter';
+import { useAuditStore } from '@/store/auditStore';
 import { useProjectsStore } from '@/store/projectsStore';
 import { useReportsStore } from '@/store/reportsStore';
 import { useSourcesStore } from '@/store/sourcesStore';
@@ -91,6 +102,14 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
   const reportsActiveTabId = useReportsStore((state) => state.activeTabId);
   const reportsDocuments = useReportsStore((state) => state.documents);
 
+  const loadAuditForProject = useAuditStore((state) => state.loadForProject);
+  const clearAuditProjectContext = useAuditStore((state) => state.clearProjectContext);
+  const auditSelection = useAuditStore((state) => state.selection);
+  const auditActiveTabId = useAuditStore((state) => state.activeTabId);
+  const auditScripts = useAuditStore((state) => state.scripts);
+  const auditSelectedResultId = useAuditStore((state) => state.selectedResultId);
+  const auditSelectedFindingId = useAuditStore((state) => state.selectedFindingId);
+
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -100,11 +119,13 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
   useEffect(() => {
     void loadForProject(project);
     void loadReportsForProject(project);
+    void loadAuditForProject(project);
     return () => {
       clearProjectContext();
       clearReportsProjectContext();
+      clearAuditProjectContext();
     };
-    // Only reload IndexedDB sources/reports when switching project id
+    // Only reload IndexedDB sources/reports/audit when switching project id
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
@@ -146,6 +167,25 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
 
           event.preventDefault();
           void latestReports.saveDocument(activeReportId);
+          return;
+        }
+
+        if (activeSection === 'audit') {
+          const latestAudit = useAuditStore.getState();
+          const activeScriptId = latestAudit.activeTabId;
+          if (!activeScriptId) return;
+
+          const activeEl = document.activeElement as HTMLElement | null;
+          const isInsidePlainInput =
+            activeEl &&
+            (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+            !activeEl.closest('.cm-editor');
+          if (isInsidePlainInput) {
+            return;
+          }
+
+          event.preventDefault();
+          void latestAudit.saveScript(activeScriptId);
         }
       }
     };
@@ -155,6 +195,7 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
   }, [activeSection, activeTabId, dirtyDatasetIds, saveDatasetChanges]);
 
   const isSourcesSection = activeSection === 'sources';
+  const isAuditSection = activeSection === 'audit';
   const isReportsSection = activeSection === 'reports';
 
   const hasInspectableSourceObject =
@@ -166,8 +207,15 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
     reportsSelection.type !== 'none' ||
     (reportsActiveTabId !== null && reportsDocuments.some((d) => d.id === reportsActiveTabId));
 
+  const hasInspectableAuditObject =
+    auditSelection.type !== 'none' ||
+    auditSelectedResultId !== null ||
+    auditSelectedFindingId !== null ||
+    (auditActiveTabId !== null && auditScripts.some((s) => s.id === auditActiveTabId));
+
   const inspectorDisabled =
     (isSourcesSection && !hasInspectableSourceObject) ||
+    (isAuditSection && !hasInspectableAuditObject) ||
     (isReportsSection && !hasInspectableReportObject);
 
   const effectiveInspectorVisible = inspectorVisible && !inspectorDisabled;
@@ -246,6 +294,8 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
                 headerActions={
                   isSourcesSection ? (
                     <SourcesExplorerHeaderActions />
+                  ) : isAuditSection ? (
+                    <AuditExplorerHeaderActions />
                   ) : isReportsSection ? (
                     <ReportsExplorerHeaderActions />
                   ) : undefined
@@ -253,6 +303,8 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
               >
                 {isSourcesSection ? (
                   <SourcesExplorer />
+                ) : isAuditSection ? (
+                  <AuditExplorer />
                 ) : isReportsSection ? (
                   <ReportsExplorer />
                 ) : undefined}
@@ -278,6 +330,8 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
                 workspaceSlot={
                   isSourcesSection ? (
                     <SourcesMainWorkspace />
+                  ) : isAuditSection ? (
+                    <AuditMainWorkspace />
                   ) : isReportsSection ? (
                     <ReportsMainWorkspace project={project} />
                   ) : undefined
@@ -301,11 +355,17 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
               visible={bottomPanelVisible}
               maximized={bottomPanelMaximized}
               height={bottomPanelHeight}
-              headerLeft={<SourcesBottomPanelHeaderTabs />}
+              headerLeft={
+                isAuditSection ? (
+                  <AuditBottomPanelHeaderTabs />
+                ) : (
+                  <SourcesBottomPanelHeaderTabs />
+                )
+              }
               onToggleMaximize={toggleBottomPanelMaximized}
               onClose={toggleBottomPanel}
             >
-              <SourcesBottomPanel />
+              {isAuditSection ? <AuditBottomPanel /> : <SourcesBottomPanel />}
             </BottomPanel>
           </div>
 
@@ -328,6 +388,8 @@ export function WorkspaceShell({ project }: WorkspaceShellProps) {
               >
                 {isSourcesSection ? (
                   <SourcesInspector onCloseInspector={() => setInspectorVisible(false, true)} />
+                ) : isAuditSection ? (
+                  <AuditInspector />
                 ) : isReportsSection ? (
                   <ReportsInspector project={project} />
                 ) : undefined}

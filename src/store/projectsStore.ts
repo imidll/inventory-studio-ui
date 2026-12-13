@@ -7,6 +7,7 @@ import {
   type Project,
   type UpdateProjectInput,
 } from '@/entities/project/types';
+import { auditRepository } from '@/entities/audit/repository';
 import { reportRepository } from '@/entities/report/repository';
 import { sourceRepository } from '@/entities/source/repository';
 
@@ -17,6 +18,12 @@ interface ProjectsState {
   createProject: (input: CreateProjectInput) => Project;
   updateProject: (id: string, input: UpdateProjectInput) => void;
   updateSourceMetrics: (id: string, sourcesCount: number, rowsCount: number) => void;
+  updateAuditMetrics: (
+    id: string,
+    remarksCount: number,
+    criticalRemarksCount: number,
+    lastAuditAt: string | null
+  ) => void;
   toggleFavorite: (id: string) => void;
   toggleArchived: (id: string) => void;
   deleteProject: (id: string) => void;
@@ -115,6 +122,40 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     });
   },
 
+  updateAuditMetrics: (id, remarksCount, criticalRemarksCount, lastAuditAt) => {
+    const current = get().projects.find((p) => p.id === id);
+    if (
+      !current ||
+      (current.metrics.remarksCount === remarksCount &&
+        current.metrics.criticalRemarksCount === criticalRemarksCount &&
+        current.metrics.lastAuditAt === lastAuditAt)
+    ) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextProjects = get().projects.map((project) =>
+      project.id === id
+        ? {
+            ...project,
+            updatedAt: now,
+            metrics: {
+              ...project.metrics,
+              remarksCount,
+              criticalRemarksCount,
+              lastAuditAt,
+            },
+          }
+        : project
+    );
+
+    const saveResult = projectRepository.save(nextProjects);
+    set({
+      projects: nextProjects,
+      storageMessage: saveResult.ok ? null : saveResult.errorMessage,
+    });
+  },
+
   toggleFavorite: (id) => {
     const nextProjects = get().projects.map((project) =>
       project.id === id
@@ -162,6 +203,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     });
     void sourceRepository.deleteProjectData(id);
     void reportRepository.deleteProjectData(id);
+    void auditRepository.deleteProjectData(id);
   },
 
   resetCorruptedStorage: () => {

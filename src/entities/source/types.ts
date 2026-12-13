@@ -69,11 +69,20 @@ export interface OpenSourceTab {
   title: string;
   fileName: string;
   fileId: string;
+  pinned?: boolean;
+}
+
+export interface SourceEditorGroup {
+  id: string;
+  tabs: OpenSourceTab[];
+  activeTabId: string | null;
 }
 
 export interface StoredProjectSourcesUiState {
   openTabs: OpenSourceTab[];
   activeTabId: string | null;
+  editorGroups?: SourceEditorGroup[];
+  activeGroupId?: string | null;
   expandedFolderIds: Record<string, boolean>;
   expandedFileIds: Record<string, boolean>;
 }

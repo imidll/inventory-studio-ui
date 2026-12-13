@@ -11,24 +11,21 @@ const EMPTY_CTX: ReportVariableContext = {
   rowsCount: 0,
 };
 
-test('диагностика находит незакрытый {{, неизвестную переменную с подсказкой и зарезервированный audit.*', () => {
+test('диагностика находит незакрытый {{, неизвестную переменную с подсказкой и принимает активный токен audit.*', () => {
   const md = [
     'Проект: {{project.nam}}',
     'Незакрытый: {{sources.files_count',
-    'Резерв: {{audit.total_issues}}',
+    'Аудит: {{audit.total_issues}}',
   ].join('\n');
 
   const items = analyzeReportMarkdownDiagnostics(md);
 
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 2);
   assert.match(items[0]!.message, /Неизвестная переменная/);
   assert.equal(items[0]!.quickFix?.replacement, '{{project.name}}');
 
   assert.match(items[1]!.message, /Незакрытый маркер переменной/);
   assert.equal(items[1]!.severity, 'warning');
-
-  assert.match(items[2]!.message, /Этап 4/);
-  assert.equal(items[2]!.severity, 'info');
 });
 
 test('диагностика находит незакрытый блок кода, несоответствие столбцов таблицы и неполную ссылку', () => {

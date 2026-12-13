@@ -528,14 +528,31 @@ export const sourceRepository = {
 
   loadProjectUiState(projectId: string): StoredProjectSourcesUiState {
     const all = readAllUiStates();
-    return (
-      all[projectId] ?? {
+    const raw = all[projectId];
+    if (!raw) {
+      return {
         openTabs: [],
         activeTabId: null,
+        editorGroups: undefined,
+        activeGroupId: null,
         expandedFolderIds: {},
         expandedFileIds: {},
-      }
-    );
+      };
+    }
+    return {
+      openTabs: Array.isArray(raw.openTabs) ? raw.openTabs : [],
+      activeTabId: typeof raw.activeTabId === 'string' ? raw.activeTabId : null,
+      editorGroups: Array.isArray(raw.editorGroups) ? raw.editorGroups : undefined,
+      activeGroupId: typeof raw.activeGroupId === 'string' ? raw.activeGroupId : null,
+      expandedFolderIds:
+        raw.expandedFolderIds && typeof raw.expandedFolderIds === 'object'
+          ? raw.expandedFolderIds
+          : {},
+      expandedFileIds:
+        raw.expandedFileIds && typeof raw.expandedFileIds === 'object'
+          ? raw.expandedFileIds
+          : {},
+    };
   },
 
   saveProjectUiState(projectId: string, state: StoredProjectSourcesUiState): void {

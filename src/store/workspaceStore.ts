@@ -8,6 +8,7 @@ import {
 type AppScreen = 'home' | 'workspace';
 export type WorkspaceSection = 'sources' | 'audit' | 'reports';
 type BottomPanelTab = 'problems' | 'events';
+type AuditBottomPanelTab = 'results' | 'problems' | 'history';
 
 export const EXPLORER_MIN_WIDTH = 180;
 export const EXPLORER_MAX_WIDTH = 420;
@@ -79,6 +80,7 @@ interface WorkspaceState {
   bottomPanelVisible: boolean;
   bottomPanelMaximized: boolean;
   bottomPanelTab: BottomPanelTab;
+  auditBottomPanelTab: AuditBottomPanelTab;
   explorerWidth: number;
   inspectorWidth: number;
   bottomPanelHeight: number;
@@ -96,6 +98,9 @@ interface WorkspaceState {
   toggleBottomPanel: () => void;
   setBottomPanelTab: (tab: BottomPanelTab) => void;
   toggleBottomPanelTab: (tab: BottomPanelTab) => void;
+  setAuditBottomPanelTab: (tab: AuditBottomPanelTab) => void;
+  toggleAuditBottomPanelTab: (tab: AuditBottomPanelTab) => void;
+  openAuditBottomPanelTab: (tab: AuditBottomPanelTab) => void;
   toggleBottomPanelMaximized: () => void;
   setExplorerWidth: (width: number) => void;
   setInspectorWidth: (width: number) => void;
@@ -117,6 +122,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   bottomPanelVisible: false,
   bottomPanelMaximized: false,
   bottomPanelTab: 'problems',
+  auditBottomPanelTab: 'results',
   explorerWidth: 256,
   inspectorWidth: 280,
   bottomPanelHeight: 180,
@@ -209,6 +215,36 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
         bottomPanelVisible: false,
         bottomPanelMaximized: false,
       };
+    }),
+
+  setAuditBottomPanelTab: (tab) =>
+    set({
+      auditBottomPanelTab: tab,
+    }),
+
+  toggleAuditBottomPanelTab: (tab) =>
+    set((state) => {
+      if (!state.bottomPanelVisible) {
+        return {
+          bottomPanelVisible: true,
+          auditBottomPanelTab: tab,
+        };
+      }
+      if (state.auditBottomPanelTab !== tab) {
+        return {
+          auditBottomPanelTab: tab,
+        };
+      }
+      return {
+        bottomPanelVisible: false,
+        bottomPanelMaximized: false,
+      };
+    }),
+
+  openAuditBottomPanelTab: (tab) =>
+    set({
+      bottomPanelVisible: true,
+      auditBottomPanelTab: tab,
     }),
 
   toggleBottomPanelMaximized: () =>

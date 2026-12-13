@@ -41,18 +41,35 @@ test('разрешает переменные проекта, отчёта и и
   assert.equal(res.unknownTokens.length, 0);
 });
 
-test('не подменяет переменные Этапа 4 (audit.*) нулями или фиктивными таблицами', () => {
+test('разрешает переменные Этапа 4 (audit.*) без заглушек', () => {
   const md = 'Всего замечаний: {{audit.total_issues}}\n\n{{audit.issues_table}}';
   const previewRes = resolveReportVariables(md, SAMPLE_CONTEXT, 'preview');
   const exportRes = buildExportMarkdownContent(md, SAMPLE_CONTEXT, 'resolved');
 
-  assert.deepEqual(previewRes.reservedAuditTokens, [
-    '{{audit.total_issues}}',
-    '{{audit.issues_table}}',
-  ]);
-  assert.match(previewRes.resolvedMarkdown, /Этап 4: «Аудит»/);
-  assert.doesNotMatch(previewRes.resolvedMarkdown, /Всего замечаний:\s*0/);
-  assert.equal(exportRes, md);
+  assert.deepEqual(previewRes.reservedAuditTokens, []);
+  assert.match(previewRes.resolvedMarkdown, /Всего замечаний:\s*—/);
+  assert.match(previewRes.resolvedMarkdown, /Оформленных замечаний аудита пока нет/);
+  assert.match(exportRes, /Всего замечаний:\s*—/);
+
+  const withAuditRes = resolveReportVariables(
+    md,
+    {
+      ...SAMPLE_CONTEXT,
+      auditSummary: {
+        hasAuditData: true,
+        totalIssues: 2,
+        openIssues: 1,
+        criticalIssues: 1,
+        runsCount: 1,
+        statsTableMarkdown: '| Показатель | Значение |\n| --- | --- |\n| Всего | 2 |',
+        issuesTableMarkdown: '| ЗАМ-001 | Недостача |',
+        hq2TableMarkdown: '> Замечаний, переданных в Штаб № 2, пока нет.',
+      },
+    },
+    'preview'
+  );
+  assert.match(withAuditRes.resolvedMarkdown, /Всего замечаний:\s*2/);
+  assert.match(withAuditRes.resolvedMarkdown, /ЗАМ-001/);
 });
 
 test('экранирует потенциально опасный HTML и Markdown в имени проекта и реквизитах', () => {

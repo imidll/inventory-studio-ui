@@ -1,3 +1,5 @@
+import type { ReportAuditSummary } from '@/features/audit/adapters/reportsContextAdapter';
+
 export type ReportVariableCategory = 'project' | 'report' | 'sources' | 'audit';
 type ReportVariableAvailability = 'ready' | 'stage4';
 
@@ -20,6 +22,7 @@ export interface ReportVariableContext {
   filesCount: number;
   datasetsCount: number;
   rowsCount: number;
+  auditSummary?: ReportAuditSummary;
   now?: Date;
 }
 
@@ -27,7 +30,7 @@ export const REPORT_VARIABLE_CATEGORY_LABELS: Record<ReportVariableCategory, str
   project: 'Проект',
   report: 'Отчёт',
   sources: 'Источники',
-  audit: 'Аудит (Этап 4)',
+  audit: 'Аудит',
 };
 
 export const REPORT_VARIABLES: ReportVariableDefinition[] = [
@@ -36,9 +39,9 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     token: '{{project.name}}',
     category: 'project',
     title: 'Название проекта',
-    description: 'Текущее наименование активного проекта.',
+    description: 'Имя текущего проекта.',
     valueType: 'Строка',
-    sourceLabel: 'Параметры активного проекта',
+    sourceLabel: 'Проект',
     example: 'Склад «Восток»',
     availability: 'ready',
   },
@@ -47,9 +50,9 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     token: '{{report.date}}',
     category: 'report',
     title: 'Дата формирования',
-    description: 'Текущая дата формирования или экспорта отчёта.',
-    valueType: 'Дата (ru-RU)',
-    sourceLabel: 'Системное время',
+    description: 'Текущая дата.',
+    valueType: 'Дата',
+    sourceLabel: 'Система',
     example: '12.12.2026',
     availability: 'ready',
   },
@@ -57,10 +60,10 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     key: 'report.datetime',
     token: '{{report.datetime}}',
     category: 'report',
-    title: 'Дата и время формирования',
-    description: 'Текущие локальные дата и время (24-часовой формат).',
-    valueType: 'Дата и время (ru-RU)',
-    sourceLabel: 'Системное время',
+    title: 'Дата и время',
+    description: 'Текущие локальные дата и время.',
+    valueType: 'Дата и время',
+    sourceLabel: 'Система',
     example: '12.12.2026, 14:30',
     availability: 'ready',
   },
@@ -69,9 +72,9 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     token: '{{report.sender}}',
     category: 'report',
     title: 'Отправитель отчёта',
-    description: 'Необязательный реквизит отправителя из инспектора документа.',
+    description: 'Отправитель из свойств документа.',
     valueType: 'Строка',
-    sourceLabel: 'Свойства документа (инспектор)',
+    sourceLabel: 'Свойства документа',
     example: 'Отдел инвентаризации',
     availability: 'ready',
   },
@@ -80,9 +83,9 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     token: '{{report.recipient}}',
     category: 'report',
     title: 'Получатель отчёта',
-    description: 'Необязательный реквизит получателя из инспектора документа.',
+    description: 'Получатель из свойств документа.',
     valueType: 'Строка',
-    sourceLabel: 'Свойства документа (инспектор)',
+    sourceLabel: 'Свойства документа',
     example: 'Руководитель склада',
     availability: 'ready',
   },
@@ -90,10 +93,10 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     key: 'sources.files_count',
     token: '{{sources.files_count}}',
     category: 'sources',
-    title: 'Количество файлов источников',
-    description: 'Число фактически импортированных файлов источников в проекте.',
+    title: 'Файлов источников',
+    description: 'Количество загруженных файлов.',
     valueType: 'Число',
-    sourceLabel: 'Реестр источников проекта',
+    sourceLabel: 'Источники',
     example: '2',
     availability: 'ready',
   },
@@ -101,10 +104,10 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     key: 'sources.datasets_count',
     token: '{{sources.datasets_count}}',
     category: 'sources',
-    title: 'Количество наборов данных',
-    description: 'Число доступных таблиц и листов источников в проекте.',
+    title: 'Наборов данных',
+    description: 'Количество таблиц и листов.',
     valueType: 'Число',
-    sourceLabel: 'Листы и таблицы источников',
+    sourceLabel: 'Источники',
     example: '4',
     availability: 'ready',
   },
@@ -112,10 +115,10 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     key: 'sources.rows_count',
     token: '{{sources.rows_count}}',
     category: 'sources',
-    title: 'Суммарное количество строк',
-    description: 'Общее количество сохранённых строк во всех наборах источников.',
+    title: 'Всего строк',
+    description: 'Сумма строк во всех источниках.',
     valueType: 'Число',
-    sourceLabel: 'Сохранённые наборы строк источников',
+    sourceLabel: 'Источники',
     example: '1 240',
     availability: 'ready',
   },
@@ -123,67 +126,67 @@ export const REPORT_VARIABLES: ReportVariableDefinition[] = [
     key: 'audit.total_issues',
     token: '{{audit.total_issues}}',
     category: 'audit',
-    title: 'Всего замечаний аудита',
-    description: 'Резерв Этапа 4: общее количество выявленных замечаний.',
+    title: 'Всего замечаний',
+    description: 'Общее число оформленных замечаний аудита.',
     valueType: 'Число',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    sourceLabel: 'Аудит',
+    example: '12',
+    availability: 'ready',
   },
   {
     key: 'audit.open_issues',
     token: '{{audit.open_issues}}',
     category: 'audit',
-    title: 'Открытые замечания аудита',
-    description: 'Резерв Этапа 4: количество нерешённых замечаний.',
+    title: 'Открытые замечания',
+    description: 'Число нерешённых и находящихся в работе замечаний.',
     valueType: 'Число',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    sourceLabel: 'Аудит',
+    example: '8',
+    availability: 'ready',
   },
   {
     key: 'audit.critical_issues',
     token: '{{audit.critical_issues}}',
     category: 'audit',
-    title: 'Критичные замечания аудита',
-    description: 'Резерв Этапа 4: количество замечаний высокой критичности.',
+    title: 'Критичные замечания',
+    description: 'Число активных критических замечаний.',
     valueType: 'Число',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    sourceLabel: 'Аудит',
+    example: '2',
+    availability: 'ready',
   },
   {
     key: 'audit.stats_table',
     token: '{{audit.stats_table}}',
     category: 'audit',
-    title: 'Таблица статистики аудита',
-    description: 'Резерв Этапа 4: сводная таблица показателей проверки.',
-    valueType: 'Таблица Markdown',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    title: 'Таблица статистики',
+    description: 'Сводная таблица показателей аудита и замечаний.',
+    valueType: 'Таблица',
+    sourceLabel: 'Аудит',
+    example: 'Таблица',
+    availability: 'ready',
   },
   {
     key: 'audit.issues_table',
     token: '{{audit.issues_table}}',
     category: 'audit',
-    title: 'Таблица замечаний аудита',
-    description: 'Резерв Этапа 4: перечень замечаний по результатам проверки.',
-    valueType: 'Таблица Markdown',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    title: 'Таблица замечаний',
+    description: 'Перечень оформленных замечаний аудита.',
+    valueType: 'Таблица',
+    sourceLabel: 'Аудит',
+    example: 'Таблица',
+    availability: 'ready',
   },
   {
     key: 'audit.hq2_table',
     token: '{{audit.hq2_table}}',
     category: 'audit',
-    title: 'Сводная таблица Штаб № 2',
-    description: 'Резерв Этапа 4: сводные данные по workflow Штаб № 2.',
-    valueType: 'Таблица Markdown',
-    sourceLabel: 'Панель «Аудит» (Этап 4)',
-    example: 'Станет доступно на Этапе 4',
-    availability: 'stage4',
+    title: 'Таблица Штаб № 2',
+    description: 'Сводка замечаний, переданных в Штаб № 2.',
+    valueType: 'Таблица',
+    sourceLabel: 'Аудит',
+    example: 'Таблица',
+    availability: 'ready',
   },
 ];
 
@@ -307,6 +310,63 @@ export function resolveReportVariableValue(
     case 'sources.rows_count': {
       const val = formatRussianNumber(context.rowsCount);
       return { status: 'resolved', rawValue: val, escapedMarkdown: val };
+    }
+    case 'audit.total_issues': {
+      const summary = context.auditSummary;
+      if (!summary || !summary.hasAuditData) {
+        return { status: 'resolved', rawValue: '—', escapedMarkdown: '—' };
+      }
+      const val = formatRussianNumber(summary.totalIssues);
+      return { status: 'resolved', rawValue: val, escapedMarkdown: val };
+    }
+    case 'audit.open_issues': {
+      const summary = context.auditSummary;
+      if (!summary || !summary.hasAuditData) {
+        return { status: 'resolved', rawValue: '—', escapedMarkdown: '—' };
+      }
+      const val = formatRussianNumber(summary.openIssues);
+      return { status: 'resolved', rawValue: val, escapedMarkdown: val };
+    }
+    case 'audit.critical_issues': {
+      const summary = context.auditSummary;
+      if (!summary || !summary.hasAuditData) {
+        return { status: 'resolved', rawValue: '—', escapedMarkdown: '—' };
+      }
+      const val = formatRussianNumber(summary.criticalIssues);
+      return { status: 'resolved', rawValue: val, escapedMarkdown: val };
+    }
+    case 'audit.stats_table': {
+      const summary = context.auditSummary;
+      const md = summary
+        ? summary.statsTableMarkdown
+        : '> Проверка аудита в проекте ещё не выполнялась.';
+      return {
+        status: 'resolved',
+        rawValue: summary?.hasAuditData ? `Запусков: ${summary.runsCount}` : 'Нет данных аудита',
+        escapedMarkdown: md,
+      };
+    }
+    case 'audit.issues_table': {
+      const summary = context.auditSummary;
+      const md = summary
+        ? summary.issuesTableMarkdown
+        : '> Оформленных замечаний аудита пока нет.';
+      return {
+        status: 'resolved',
+        rawValue: summary?.hasAuditData ? `Замечаний: ${summary.totalIssues}` : 'Нет замечаний',
+        escapedMarkdown: md,
+      };
+    }
+    case 'audit.hq2_table': {
+      const summary = context.auditSummary;
+      const md = summary
+        ? summary.hq2TableMarkdown
+        : '> Замечаний, переданных в Штаб № 2, пока нет.';
+      return {
+        status: 'resolved',
+        rawValue: summary?.hasAuditData ? 'Сводка по Штабу № 2' : 'Нет данных',
+        escapedMarkdown: md,
+      };
     }
     default: {
       const def = VARIABLE_MAP.get(key);

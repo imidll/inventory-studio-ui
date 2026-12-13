@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ContextMenu as BaseContextMenu } from '@base-ui/react/context-menu';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 
 type ContextMenuAnchor =
@@ -121,5 +122,56 @@ export function ContextMenuLabel({ children }: { children: ReactNode }) {
     <div className="truncate px-2 py-1 text-[0.625rem] tracking-wide text-text-muted uppercase select-none">
       {children}
     </div>
+  );
+}
+
+interface ContextMenuSubmenuProps {
+  label: string;
+  icon?: ReactNode;
+  disabled?: boolean;
+  children: ReactNode;
+}
+
+export function ContextMenuSubmenu({
+  label,
+  icon,
+  disabled = false,
+  children,
+}: ContextMenuSubmenuProps) {
+  return (
+    <BaseContextMenu.SubmenuRoot>
+      <BaseContextMenu.SubmenuTrigger
+        disabled={disabled}
+        className={cn(
+          'flex h-7 cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-xs)] px-2 text-xs text-text-primary outline-none select-none',
+          'data-[highlighted]:bg-surface data-[popup-open]:bg-surface data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45'
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {icon && <span className="shrink-0 opacity-85 [&_svg]:h-3.5 [&_svg]:w-3.5">{icon}</span>}
+          <span className="truncate">{label}</span>
+        </span>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+      </BaseContextMenu.SubmenuTrigger>
+      <BaseContextMenu.Portal>
+        <BaseContextMenu.Positioner
+          sideOffset={2}
+          alignOffset={-4}
+          collisionPadding={8}
+          className="z-50"
+        >
+          <BaseContextMenu.Popup
+            className={cn(
+              'max-h-72 min-w-44 max-w-64 overflow-y-auto rounded-[var(--radius-md)] border border-border-default bg-elevated p-1 shadow-[var(--shadow-md)] outline-none',
+              'transition-[opacity,transform,scale] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+              'data-[starting-style]:opacity-0 data-[starting-style]:scale-98',
+              'data-[ending-style]:opacity-0 data-[ending-style]:scale-98'
+            )}
+          >
+            {children}
+          </BaseContextMenu.Popup>
+        </BaseContextMenu.Positioner>
+      </BaseContextMenu.Portal>
+    </BaseContextMenu.SubmenuRoot>
   );
 }

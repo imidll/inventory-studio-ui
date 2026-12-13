@@ -71,6 +71,23 @@
   /* Scrollbar */
   --scrollbar-thumb: rgba(15, 23, 42, 0.26);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.42);
+
+  /* Markdown Editor */
+  --bg-editor: #ffffff;
+  --bg-editor-gutter: #f7f8fa;
+  --border-editor-gutter: rgba(15, 23, 42, 0.12);
+  --editor-heading: #6d28d9;
+  --editor-hr: #006fcb;
+  --editor-token-bg: rgba(0, 127, 229, 0.1);
+  --editor-token-border: rgba(0, 127, 229, 0.34);
+  --editor-token-text: #006fcb;
+  --editor-selection-bg: rgba(0, 127, 229, 0.18);
+  --editor-selection-unfocused-bg: rgba(15, 23, 42, 0.08);
+  --editor-active-line-bg: rgba(15, 23, 42, 0.035);
+  --editor-error-line-bg: rgba(220, 38, 38, 0.085);
+  --editor-error-text: #c81e1e;
+  --editor-warning-line-bg: rgba(217, 119, 6, 0.085);
+  --editor-warning-text: #a16207;
 }
 
 [data-theme='dark'] {
@@ -145,6 +162,23 @@
   /* Scrollbar */
   --scrollbar-thumb: rgba(255, 255, 255, 0.24);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+
+  /* Markdown Editor */
+  --bg-editor: #111111;
+  --bg-editor-gutter: #151515;
+  --border-editor-gutter: #262626;
+  --editor-heading: #9d74f7;
+  --editor-hr: #389ef8;
+  --editor-token-bg: #0e2a3c;
+  --editor-token-border: #08588e;
+  --editor-token-text: #54bbf9;
+  --editor-selection-bg: rgba(0, 153, 255, 0.24);
+  --editor-selection-unfocused-bg: rgba(0, 153, 255, 0.12);
+  --editor-active-line-bg: rgba(255, 255, 255, 0.035);
+  --editor-error-line-bg: rgba(239, 68, 68, 0.14);
+  --editor-error-text: #f16c63;
+  --editor-warning-line-bg: rgba(245, 158, 11, 0.12);
+  --editor-warning-text: #f5b942;
 }
 
 :root {
